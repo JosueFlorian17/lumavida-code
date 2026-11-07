@@ -38,3 +38,4 @@ tools/*.exe
 .env
 .vscode/
 .idea/
+PUBLIC_URL.txt
