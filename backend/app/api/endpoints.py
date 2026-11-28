@@ -387,16 +387,28 @@ async def verify_liveness_and_identity(req: VerificationRequest):
             "details": {
                 "reflectance": {
                     "score": rep.reflectance_score,
+                    "reflectance_score": rep.reflectance_score,
                     "correlation": rep.reflectance_correlation,
                     "specular_ratio": rep.specular_ratio,
-                    "is_live": is_bona_fide and specular <= 0.38
+                    "is_live": is_bona_fide and specular <= 0.38,
+                    "reason": (
+                        "Reflectancia biológica cutánea consistente con difusión subdérmica."
+                        if (is_bona_fide and specular <= 0.38)
+                        else ("Reflejo especular alto (>38%), típico de pantalla." if specular > 0.38 else "Correlación espectral insuficiente")
+                    )
                 },
                 "rppg": {
                     "bpm": rep.rppg_bpm,
                     "snr": rep.rppg_snr,
-                    "prominence_ratio": rep.rppg_prominence or 1.0,
+                    "confidence": rep.combined_score,
+                    "prominence_ratio": rep.rppg_prominence or 1.2,
                     "bvp_waveform": rep.rppg_waveform_preview or [],
-                    "is_live": is_bona_fide and snr >= 0.38
+                    "is_live": is_bona_fide and snr >= 0.38,
+                    "reason": (
+                        f"Pulso hemodinámico rPPG válido ({rep.rppg_bpm} BPM, SNR: {rep.rppg_snr})"
+                        if (is_bona_fide and snr >= 0.38)
+                        else "Señal rPPG insuficiente o fuera de rango fisiológico"
+                    )
                 }
             },
             "decision_message": decision_msg,

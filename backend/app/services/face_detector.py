@@ -11,6 +11,7 @@ Aplica máscara cromática adaptativa (espacio YCrCb) para aislar tejido biológ
 
 import cv2
 import numpy as np
+import threading
 from typing import Optional, Tuple, Dict, List
 
 class FaceROIExtractor:
@@ -18,18 +19,21 @@ class FaceROIExtractor:
         # Cargar clasificador facial frontal en cascada estándar optimizado de OpenCV
         cascade_path = cv2.data.haarcascades + 'haarcascade_frontalface_default.xml'
         self.face_cascade = cv2.CascadeClassifier(cascade_path)
+        self._lock = threading.Lock()
 
     def detect_face_bbox(self, frame_bgr: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
         """
         Detecta el rostro dominante en el cuadro. Retorna (x, y, w, h) o None.
+        Protegido por Lock para concurrencia segura entre múltiples hilos de alumnos.
         """
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-        faces = self.face_cascade.detectMultiScale(
-            gray,
-            scaleFactor=1.1,
-            minNeighbors=5,
-            minSize=(80, 80)
-        )
+        with self._lock:
+            faces = self.face_cascade.detectMultiScale(
+                gray,
+                scaleFactor=1.1,
+                minNeighbors=5,
+                minSize=(80, 80)
+            )
         if len(faces) == 0:
             return None
         # Seleccionar el rostro con mayor área (el más cercano/principal)

@@ -283,7 +283,7 @@
                 <div class="absolute w-40 h-52 oval-mask pointer-events-none"></div>
             </div>
 
-            <button onclick="enrollCurrentUser()" class="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/20 transition flex items-center justify-center gap-2">
+            <button id="enrollSubmitBtn" onclick="enrollCurrentUser()" class="w-full py-3 px-4 rounded-xl font-semibold text-sm bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-lg shadow-cyan-500/20 transition flex items-center justify-center gap-2">
                 <i data-lucide="lock" class="w-4 h-4"></i>
                 <span>Capturar y Enrolar con Plantilla Cifrada (BTP)</span>
             </button>
@@ -542,7 +542,12 @@
             });
 
             if (tab === 'enroll') {
-                if (videoStream && enrollWebcam) enrollWebcam.srcObject = videoStream;
+                if (!videoStream) {
+                    initCamera();
+                } else if (enrollWebcam) {
+                    enrollWebcam.srcObject = videoStream;
+                    enrollWebcam.play().catch(() => {});
+                }
             } else if (tab === 'metrics') {
                 loadMetrics();
             }
@@ -603,26 +608,57 @@
             }
         }
 
-        // Enrolar Usuario con Cifrado BTP
+        // Captura de fotograma para enrolamiento de referencia BTP
+        function captureCurrentFrame() {
+            try {
+                const ctx = captureCanvas.getContext('2d');
+                captureCanvas.width = 320;
+                captureCanvas.height = 240;
+                // Usar enrollWebcam si está activo o webcam principal
+                const vid = (enrollWebcam && enrollWebcam.srcObject) ? enrollWebcam : webcam;
+                if (!vid) return null;
+                ctx.drawImage(vid, 0, 0, 320, 240);
+                return captureCanvas.toDataURL('image/jpeg', 0.85);
+            } catch (err) {
+                console.error("Error al capturar fotograma de enrolamiento:", err);
+                return null;
+            }
+        }
+
+        // Enrolar Usuario con Cifrado BTP (ISO/IEC 24745)
         async function enrollCurrentUser() {
-            const uid = document.getElementById('enrollUserId').value.trim();
-            const name = document.getElementById('enrollFullName').value.trim();
+            const btn = document.getElementById('enrollSubmitBtn');
+            const uidInput = document.getElementById('enrollUserId');
+            const nameInput = document.getElementById('enrollFullName');
+            const uid = uidInput.value.trim();
+            const name = nameInput.value.trim();
             const resBox = document.getElementById('enrollResult');
 
             if (!uid || !name) {
-                alert("Por favor ingrese DNI/ID y Nombre completo.");
+                alert("Por favor ingrese DNI/ID y Nombre completo antes de capturar.");
+                if (!uid) uidInput.focus();
+                else nameInput.focus();
                 return;
             }
 
-            // Capturar frame actual
+            if (!videoStream) {
+                await initCamera();
+            }
+
             const snap = captureCurrentFrame();
             if (!snap) {
-                alert("No se pudo capturar imagen de la cámara.");
+                alert("No se pudo capturar imagen de la cámara. Verifique que la cámara esté activa.");
                 return;
+            }
+
+            if (btn) {
+                btn.disabled = true;
+                btn.classList.add('opacity-60', 'cursor-not-allowed');
+                btn.innerHTML = `<span class="inline-block animate-spin mr-2">⚙</span><span>Extrayendo ArcFace y Cifrando BTP...</span>`;
             }
 
             resBox.className = "p-4 rounded-xl text-xs bg-slate-800 text-slate-300 block";
-            resBox.textContent = "Extrayendo embedding ArcFace y cifrando con BTP (AES-256-GCM)...";
+            resBox.textContent = "Extrayendo embedding ArcFace 512-D y cifrando con BTP (AES-256-GCM)...";
 
             try {
                 const resp = await fetch('/api/enroll', {
@@ -654,6 +690,13 @@
             } catch (err) {
                 resBox.className = "p-4 rounded-xl text-xs bg-rose-950 border border-rose-800 text-rose-300 block";
                 resBox.textContent = "Error: " + err.message;
+            } finally {
+                if (btn) {
+                    btn.disabled = false;
+                    btn.classList.remove('opacity-60', 'cursor-not-allowed');
+                    btn.innerHTML = `<i data-lucide="lock" class="w-4 h-4 mr-2"></i><span>Capturar y Enrolar con Plantilla Cifrada (BTP)</span>`;
+                    lucide.createIcons();
+                }
             }
         }
 
@@ -1021,21 +1064,28 @@
             }
 
             // 2. Módulo Reflectancia
-            document.getElementById('refScoreDisplay').textContent = ref.reflectance_score.toFixed(2);
+            const refScoreVal = Number(ref.reflectance_score ?? ref.score ?? 0);
+            document.getElementById('refScoreDisplay').textContent = isNaN(refScoreVal) ? "0.00" : refScoreVal.toFixed(2);
             document.getElementById('refBadge').textContent = ref.is_live ? 'Válido' : 'Fallo';
             document.getElementById('refBadge').className = `px-2 py-0.5 rounded text-[10px] ${ref.is_live ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`;
-            document.getElementById('refDetailText').textContent = ref.reason;
-            document.getElementById('specularRatioText').textContent = (ref.specular_ratio * 100).toFixed(1) + '%';
-            document.getElementById('corrText').textContent = ref.correlation.toFixed(2);
+            document.getElementById('refDetailText').textContent = ref.reason || "Análisis de reflectancia cutánea";
+            const specVal = Number(ref.specular_ratio ?? 0);
+            document.getElementById('specularRatioText').textContent = (isNaN(specVal) ? "0.0" : (specVal * 100).toFixed(1)) + '%';
+            const corrVal = Number(ref.correlation ?? 0);
+            document.getElementById('corrText').textContent = isNaN(corrVal) ? "0.00" : corrVal.toFixed(2);
 
             // 3. Módulo rPPG
-            document.getElementById('bpmDisplay').textContent = rppg.bpm > 0 ? rppg.bpm : '--';
+            const bpmVal = Number(rppg.bpm ?? 0);
+            document.getElementById('bpmDisplay').textContent = (bpmVal > 0 && !isNaN(bpmVal)) ? bpmVal.toFixed(1) : '--';
             document.getElementById('rppgBadge').textContent = rppg.is_live ? 'Válido' : 'Fallo';
             document.getElementById('rppgBadge').className = `px-2 py-0.5 rounded text-[10px] ${rppg.is_live ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-rose-950 text-rose-300 border border-rose-800'}`;
-            document.getElementById('rppgDetailText').textContent = rppg.reason;
-            document.getElementById('snrText').textContent = rppg.snr.toFixed(2);
-            document.getElementById('promText').textContent = (rppg.prominence_ratio || 1.0).toFixed(1) + 'x';
-            document.getElementById('rppgConfText').textContent = (rppg.confidence * 100).toFixed(0) + '%';
+            document.getElementById('rppgDetailText').textContent = rppg.reason || "Análisis hemodinámico";
+            const snrVal = Number(rppg.snr ?? 0);
+            document.getElementById('snrText').textContent = isNaN(snrVal) ? "0.00" : snrVal.toFixed(2);
+            const promVal = Number(rppg.prominence_ratio ?? 1.0);
+            document.getElementById('promText').textContent = (isNaN(promVal) ? "1.0" : promVal.toFixed(1)) + 'x';
+            const confVal = Number(rppg.confidence ?? liveness.combined_score ?? 0);
+            document.getElementById('rppgConfText').textContent = (isNaN(confVal) ? "0" : (confVal * 100).toFixed(0)) + '%';
 
             // Actualizar gráfico rPPG
             if (rppg.bvp_waveform && rppg.bvp_waveform.length > 0 && rppgChartInstance) {
@@ -1050,14 +1100,15 @@
             const arcSim = document.getElementById('similarityScoreDisplay');
             const arcUser = document.getElementById('arcfaceUserMsg');
             const arcDet = document.getElementById('arcfaceDetailsMsg');
+            const simVal = Number(idVerif?.similarity ?? 0);
 
-            if (idVerif.status === 'IDENTITY_VERIFIED' || idVerif.is_match) {
+            if (idVerif && (idVerif.status === 'IDENTITY_VERIFIED' || idVerif.is_match)) {
                 arcBadge.className = "px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 border border-emerald-800";
                 arcBadge.textContent = "COINCIDENCIA 1:1";
-                arcSim.textContent = idVerif.similarity.toFixed(2);
+                arcSim.textContent = isNaN(simVal) ? "0.00" : simVal.toFixed(2);
                 arcUser.textContent = "Identidad Verificada con Éxito";
-                arcDet.textContent = `Similitud Coseno: ${idVerif.similarity.toFixed(4)} >= Umbral (${idVerif.threshold})`;
-            } else if (idVerif.status === 'SKIPPED_DUE_TO_PAD_FAILURE') {
+                arcDet.textContent = `Similitud Coseno: ${isNaN(simVal) ? "0.0000" : simVal.toFixed(4)} >= Umbral (${idVerif.threshold || 0.62})`;
+            } else if (idVerif && idVerif.status === 'SKIPPED_DUE_TO_PAD_FAILURE') {
                 arcBadge.className = "px-2 py-0.5 rounded text-[10px] bg-rose-950 text-rose-300 border border-rose-800";
                 arcBadge.textContent = "ABORTADO POR PAD";
                 arcSim.textContent = "0.00";
@@ -1065,10 +1116,10 @@
                 arcDet.textContent = "Por seguridad, ArcFace no se ejecuta si la prueba de vida falla.";
             } else {
                 arcBadge.className = "px-2 py-0.5 rounded text-[10px] bg-amber-950 text-amber-300 border border-amber-800";
-                arcBadge.textContent = idVerif.status;
-                arcSim.textContent = idVerif.similarity.toFixed(2);
-                arcUser.textContent = idVerif.message || "No coincide identidad";
-                arcDet.textContent = `Similitud: ${idVerif.similarity.toFixed(2)} < Umbral`;
+                arcBadge.textContent = idVerif?.status || "En espera";
+                arcSim.textContent = isNaN(simVal) ? "0.00" : simVal.toFixed(2);
+                arcUser.textContent = idVerif?.message || "Sin usuario seleccionado";
+                arcDet.textContent = `Similitud: ${isNaN(simVal) ? "0.00" : simVal.toFixed(2)} < Umbral`;
             }
 
             lucide.createIcons();
