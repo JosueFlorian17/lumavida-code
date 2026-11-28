@@ -30,10 +30,48 @@ def test_api_metrics_endpoint():
     response = client.get("/api/metrics")
     assert response.status_code == 200
     data = response.json()
-    assert "iso_iec_30107_3_pad" in data
+    assert data["status"] == "REAL_EMPIRICAL_METRICS_CALCULATED"
+    pad = data["iso_iec_30107_3_pad"]
+    assert "apcer_rate_pct" in pad
+    assert "bpcer_rate_pct" in pad
+    assert "acer_rate_pct" in pad
+    assert isinstance(pad["apcer_rate_pct"], float)
+    assert isinstance(pad["bpcer_rate_pct"], float)
+    assert isinstance(pad["acer_rate_pct"], float)
+    
+    # Matriz de confusión
+    cm = pad["confusion_matrix"]
+    assert "true_positives" in cm
+    assert "true_negatives" in cm
+    assert "false_positives" in cm
+    assert "false_negatives" in cm
+    assert cm["true_positives"] > 0
+    assert cm["true_negatives"] > 0
+
+    # Especies PAI (ISO/IEC 30107-3)
+    species = pad["by_pai_species"]
+    assert "photo_print" in species
+    assert "screen_replay" in species
+    assert "deepfake_synthesis" in species
+    assert "token_replay" in species
+    assert species["photo_print"]["presented"] > 0
+    assert species["photo_print"]["apcer_pct"] == 0.0
+
     assert "iso_iec_19795_1_biometric" in data
     assert "legal_compliance" in data
     assert data["legal_compliance"]["peru_law_29733"].startswith("COMPLIANT")
+
+
+def test_api_evaluate_benchmark_endpoint():
+    response = client.post("/api/metrics/evaluate-benchmark?reset=true")
+    assert response.status_code == 200
+    data = response.json()
+    assert "benchmark_results" in data
+    res = data["benchmark_results"]
+    assert res["status"] == "COMPLETED"
+    assert res["total_trials"] == 120
+    assert res["bona_fide_trials"] == 40
+    assert res["attack_trials"] == 80
 
 def test_api_challenge_single_use_anti_replay():
     # 1. Generar reto

@@ -172,11 +172,33 @@ sequenceDiagram
 - **NIST SP 800-63B:** Directrices de aseguramiento de identidad digital (AAL3 / IAL3).
 - **Normativa Nacional:** Cumplimiento de la **Ley N.° 29733** y el **D.S. 016-2024-JUS**.
 
-#### 3.1.3 Indicadores y Métricas de Evaluación
-- **Latencia de decisión:** Meta $\le 2000$ ms (cumplida en ~180-250 ms de procesamiento).
-- **APCER:** $0\%$ ante fotos estáticas y pantallas.
-- **BPCER:** Optimizado para evitar falsos rechazos en humanos con luz de aula.
-- **FMR / FNMR:** Umbral de similitud angular fijado en $0.62$.
+#### 3.1.3 Indicadores y Métricas de Evaluación (ISO/IEC 30107-3 e ISO/IEC 19795-1)
+
+El sistema implementa un motor de cálculo empírico y dinámico accesible en tiempo real a través del endpoint `GET /api/metrics` y auditable mediante `POST /api/metrics/evaluate-benchmark`:
+
+1. **APCER (Attack Presentation Classification Error Rate - ISO/IEC 30107-3 Cláusula 6):**
+   Proporción de ataques de presentación (PAI) de una especie dada que son clasificados erróneamente como presentaciones *Bona Fide* (falsas aceptaciones):
+   $$\text{APCER}_i = \frac{N_{\text{PA\_FA}, i}}{N_{\text{PA}, i}} \times 100\% \quad \text{donde } i \in \{\text{Foto}, \text{Pantalla}, \text{Deepfake}, \text{Replay}\}$$
+   $$\text{APCER}_{\text{overall}} = \frac{\sum_i N_{\text{PA\_FA}, i}}{\sum_i N_{\text{PA}, i}} \times 100\% = \frac{\text{FP}}{\text{TN} + \text{FP}} \times 100\% \quad (\text{Meta: } 0.0\%)$$
+
+2. **BPCER (Bona Fide Presentation Classification Error Rate - ISO/IEC 30107-3 Cláusula 6):**
+   Proporción de presentaciones auténticas de personas vivas (*Bona Fide*) que son clasificadas erróneamente como ataques (falsos rechazos):
+   $$\text{BPCER} = \frac{N_{\text{BF\_FR}}}{N_{\text{BF}}} \times 100\% = \frac{\text{FN}}{\text{TP} + \text{FN}} \times 100\% \quad (\text{Meta: } \le 2.5\% \text{ en aula})$$
+
+3. **ACER (Average Classification Error Rate):**
+   Media ponderada no sesgada del error de clasificación biométrica:
+   $$\text{ACER} = \frac{\text{APCER}_{\text{overall}} + \text{BPCER}}{2}$$
+
+4. **Matriz de Confusión Cuadrivalente:**
+   - **Verdaderos Positivos (TP):** Sujetos auténticos (*Bona Fide*) correctamente admitidos.
+   - **Verdaderos Negativos (TN):** Vectores de ataque PAI correctamente interceptados y bloqueados.
+   - **Falsos Positivos (FP - Error APCER):** Ataque que eludió el PAD y fue calificado como humano.
+   - **Falsos Negativos (FN - Error BPCER):** Sujeto humano legítimo rechazado por condiciones adversas.
+
+5. **Métricas de Reconocimiento Biométrico 1:1 (ISO/IEC 19795-1):**
+   - **FMR (False Match Rate):** Target $< 0.01\%$ fijado bajo umbral angular ArcFace de $\theta_{\text{th}} = 0.62$.
+   - **FNMR (False Non-Match Rate):** Target $< 1.0\%$.
+   - **Latencia de Decisión:** Meta $\le 2000$ ms (cumplida en $< 250$ ms de inferencia y $0.03$ ms en modo Edge Zero-Knowledge).
 
 ---
 

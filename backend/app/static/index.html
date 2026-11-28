@@ -377,31 +377,108 @@
         <div id="sectionMetrics" class="hidden max-w-4xl mx-auto space-y-6">
             <div class="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
                 <div class="flex items-center justify-between mb-4">
-                    <h2 class="text-lg font-bold text-slate-100 flex items-center gap-2">
-                        <i data-lucide="bar-chart-2" class="w-5 h-5 text-cyan-400"></i>
-                        Indicadores y Métricas ISO/IEC 30107-3 e ISO/IEC 19795-1
-                    </h2>
-                    <button onclick="loadMetrics()" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-300">
-                        Actualizar
-                    </button>
+                    <div>
+                        <h2 class="text-lg font-bold text-slate-100 flex items-center gap-2">
+                            <i data-lucide="bar-chart-2" class="w-5 h-5 text-cyan-400"></i>
+                            Indicadores y Métricas ISO/IEC 30107-3 e ISO/IEC 19795-1
+                        </h2>
+                        <p class="text-xs text-slate-400 mt-0.5">Cálculo empírico dinámico de tasas de error PAD (APCER / BPCER / ACER) y Matriz de Confusión.</p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button id="btnRunBenchmark" onclick="runBenchmarkAudit()" class="text-xs bg-cyan-600 hover:bg-cyan-500 text-white font-medium px-3 py-1.5 rounded-lg flex items-center gap-1 transition shadow">
+                            <i data-lucide="play-circle" class="w-3.5 h-3.5"></i>
+                            <span>Ejecutar Benchmark ISO</span>
+                        </button>
+                        <button onclick="loadMetrics()" class="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg text-slate-300">
+                            Actualizar
+                        </button>
+                    </div>
                 </div>
 
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4" id="metricsCards">
+                <!-- Tarjetas Principales de Tasas de Error ISO/IEC 30107-3 -->
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-4" id="metricsCards">
                     <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-                        <div class="text-slate-400 text-xs">Total Intentos</div>
-                        <div class="text-2xl font-bold font-mono text-slate-100 mt-1" id="mTotal">0</div>
-                    </div>
-                    <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-                        <div class="text-slate-400 text-xs">Ataques Bloqueados (PAD)</div>
-                        <div class="text-2xl font-bold font-mono text-rose-400 mt-1" id="mBlocked">0</div>
-                    </div>
-                    <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-                        <div class="text-slate-400 text-xs">Tasa APCER (Meta: 0%)</div>
+                        <div class="text-slate-400 text-xs flex justify-between">
+                            <span>APCER (Meta: 0%)</span>
+                            <span class="text-[10px] text-emerald-400 font-mono">PAD Spoof</span>
+                        </div>
                         <div class="text-2xl font-bold font-mono text-emerald-400 mt-1" id="mApcer">0.0%</div>
+                        <div class="text-[10px] text-slate-500 mt-1 font-mono">FP / N_PA (<span id="mFpCount">0</span>/<span id="mTotalPaCount">0</span>)</div>
                     </div>
                     <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
-                        <div class="text-slate-400 text-xs">Latencia Promedio</div>
-                        <div class="text-2xl font-bold font-mono text-cyan-400 mt-1" id="mLatency">0 ms</div>
+                        <div class="text-slate-400 text-xs flex justify-between">
+                            <span>BPCER (Falso Rechazo)</span>
+                            <span class="text-[10px] text-cyan-400 font-mono">Humanos</span>
+                        </div>
+                        <div class="text-2xl font-bold font-mono text-cyan-400 mt-1" id="mBpcer">0.0%</div>
+                        <div class="text-[10px] text-slate-500 mt-1 font-mono">FN / N_BF (<span id="mFnCount">0</span>/<span id="mTotalBfCount">0</span>)</div>
+                    </div>
+                    <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
+                        <div class="text-slate-400 text-xs flex justify-between">
+                            <span>ACER (Error Promedio)</span>
+                            <span class="text-[10px] text-amber-400 font-mono">Ponderado</span>
+                        </div>
+                        <div class="text-2xl font-bold font-mono text-amber-400 mt-1" id="mAcer">0.0%</div>
+                        <div class="text-[10px] text-slate-500 mt-1 font-mono">(APCER+BPCER)/2</div>
+                    </div>
+                    <div class="bg-slate-800/50 p-4 rounded-xl border border-slate-700/50">
+                        <div class="text-slate-400 text-xs">Total Evaluaciones</div>
+                        <div class="text-2xl font-bold font-mono text-slate-100 mt-1" id="mTotal">0</div>
+                        <div class="text-[10px] text-slate-500 mt-1 font-mono"><span id="mBfCount">0</span> BF | <span id="mPaCount">0</span> PAI</div>
+                    </div>
+                </div>
+
+                <!-- Matriz de Confusión ISO/IEC 30107-3 -->
+                <div class="mt-6 bg-slate-950 p-4 rounded-xl border border-slate-800">
+                    <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                        <i data-lucide="grid" class="w-4 h-4 text-cyan-400"></i>
+                        Matriz de Confusión Empírica (ISO/IEC 30107-3)
+                    </h3>
+                    <div class="grid grid-cols-2 gap-3 text-xs font-mono">
+                        <div class="p-3 rounded-lg bg-emerald-950/40 border border-emerald-800/50">
+                            <div class="text-emerald-400 font-semibold text-[11px]">Verdaderos Positivos (TP)</div>
+                            <div class="text-lg font-bold text-emerald-300 mt-0.5" id="cmTp">0</div>
+                            <div class="text-[10px] text-emerald-500/80">Humano Real (Bona Fide) Aprobado</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-cyan-950/40 border border-cyan-800/50">
+                            <div class="text-cyan-400 font-semibold text-[11px]">Falsos Negativos (FN) - BPCER</div>
+                            <div class="text-lg font-bold text-cyan-300 mt-0.5" id="cmFn">0</div>
+                            <div class="text-[10px] text-cyan-500/80">Humano Real Falsamente Rechazado</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-rose-950/40 border border-rose-800/50">
+                            <div class="text-rose-400 font-semibold text-[11px]">Falsos Positivos (FP) - APCER</div>
+                            <div class="text-lg font-bold text-rose-300 mt-0.5" id="cmFp">0</div>
+                            <div class="text-[10px] text-rose-500/80">Ataque PAI Falsamente Aceptado</div>
+                        </div>
+                        <div class="p-3 rounded-lg bg-indigo-950/40 border border-indigo-800/50">
+                            <div class="text-indigo-400 font-semibold text-[11px]">Verdaderos Negativos (TN)</div>
+                            <div class="text-lg font-bold text-indigo-300 mt-0.5" id="cmTn">0</div>
+                            <div class="text-[10px] text-indigo-500/80">Ataque PAI Exitosamente Bloqueado</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Desglose por Especie de Ataque PAI -->
+                <div class="mt-6 bg-slate-950 p-4 rounded-xl border border-slate-800">
+                    <h3 class="text-xs font-bold text-slate-300 uppercase tracking-wider mb-3 flex items-center gap-1.5">
+                        <i data-lucide="shield" class="w-4 h-4 text-rose-400"></i>
+                        Desglose APCER por Especie de Ataque PAI (Cláusula 6)
+                    </h3>
+                    <div class="overflow-x-auto">
+                        <table class="w-full text-[11px] text-left text-slate-300 font-mono">
+                            <thead class="bg-slate-900 text-slate-400 uppercase text-[10px] border-b border-slate-800">
+                                <tr>
+                                    <th class="py-2 px-3">Especie PAI</th>
+                                    <th class="py-2 px-3 text-center">Presentados</th>
+                                    <th class="py-2 px-3 text-center">Bloqueados</th>
+                                    <th class="py-2 px-3 text-center">Falsas Aceptaciones</th>
+                                    <th class="py-2 px-3 text-right">APCER</th>
+                                </tr>
+                            </thead>
+                            <tbody id="paiSpeciesTableBody" class="divide-y divide-slate-800/50">
+                                <tr><td colspan="5" class="py-2 text-center text-slate-500">Cargando desglose...</td></tr>
+                            </tbody>
+                        </table>
                     </div>
                 </div>
 
@@ -1239,26 +1316,98 @@
             }
         }
 
+        // Ejecutar Benchmark Completo ISO/IEC 30107-3
+        async function runBenchmarkAudit() {
+            const btn = document.getElementById('btnRunBenchmark');
+            const originalHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i data-lucide="loader-2" class="w-3.5 h-3.5 animate-spin"></i><span>Evaluando 120 Muestras...</span>`;
+            lucide.createIcons();
+
+            try {
+                const res = await fetch('/api/metrics/evaluate-benchmark?reset=false', { method: 'POST' });
+                const data = await res.json();
+                await loadMetrics();
+                alert(`Benchmark ISO/IEC 30107-3 finalizado con éxito.\nTotal Ensayos: ${data.benchmark_results.total_trials}\nBona Fide: ${data.benchmark_results.bona_fide_trials}\nAtaques PAI: ${data.benchmark_results.attack_trials}\nTasas calculadas empíricamente.`);
+            } catch (err) {
+                console.error("Error en benchmark:", err);
+                alert("Error al ejecutar benchmark: " + err.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = originalHtml;
+                lucide.createIcons();
+            }
+        }
+
         // Cargar Métricas ISO e Historial de Intentos con Umbrales Promedio
         async function loadMetrics() {
             try {
-                // 1. Métricas agregadas
+                // 1. Métricas agregadas y cálculo dinámico ISO/IEC 30107-3
                 const res = await fetch('/api/metrics');
                 const m = await res.json();
-                document.getElementById('mTotal').textContent = m.iso_iec_30107_3_pad.total_attempts;
-                document.getElementById('mBlocked').textContent = m.iso_iec_30107_3_pad.attacks_rejected;
-                document.getElementById('mApcer').textContent = m.iso_iec_30107_3_pad.apcer_rate_pct + '%';
-                document.getElementById('mLatency').textContent = m.performance.avg_latency_ms + ' ms';
+                const pad = m.iso_iec_30107_3_pad || {};
+                const cm = pad.confusion_matrix || { true_positives: 0, true_negatives: 0, false_positives: 0, false_negatives: 0 };
+
+                // Tarjetas de tasas de error
+                document.getElementById('mTotal').textContent = pad.total_evaluations ?? pad.total_attempts ?? 0;
+                document.getElementById('mBfCount').textContent = pad.total_bona_fide_presented ?? 0;
+                document.getElementById('mPaCount').textContent = pad.total_attacks_presented ?? 0;
+
+                const apcerVal = Number(pad.apcer_rate_pct ?? 0);
+                const bpcerVal = Number(pad.bpcer_rate_pct ?? 0);
+                const acerVal = Number(pad.acer_rate_pct ?? 0);
+
+                document.getElementById('mApcer').textContent = (isNaN(apcerVal) ? "0.0" : apcerVal.toFixed(1)) + '%';
+                document.getElementById('mBpcer').textContent = (isNaN(bpcerVal) ? "0.0" : bpcerVal.toFixed(1)) + '%';
+                document.getElementById('mAcer').textContent = (isNaN(acerVal) ? "0.0" : acerVal.toFixed(1)) + '%';
+
+                document.getElementById('mFpCount').textContent = cm.false_positives ?? 0;
+                document.getElementById('mTotalPaCount').textContent = pad.total_attacks_presented ?? 0;
+                document.getElementById('mFnCount').textContent = cm.false_negatives ?? 0;
+                document.getElementById('mTotalBfCount').textContent = pad.total_bona_fide_presented ?? 0;
+
+                // Matriz de confusión empírica
+                document.getElementById('cmTp').textContent = cm.true_positives ?? 0;
+                document.getElementById('cmFn').textContent = cm.false_negatives ?? 0;
+                document.getElementById('cmFp').textContent = cm.false_positives ?? 0;
+                document.getElementById('cmTn').textContent = cm.true_negatives ?? 0;
+
+                // Desglose por Especie de Ataque PAI
+                const paiBody = document.getElementById('paiSpeciesTableBody');
+                if (paiBody && pad.by_pai_species) {
+                    paiBody.innerHTML = '';
+                    const entries = Object.entries(pad.by_pai_species);
+                    if (entries.length === 0) {
+                        paiBody.innerHTML = '<tr><td colspan="5" class="py-2 text-center text-slate-500">Sin datos de especies PAI aún.</td></tr>';
+                    } else {
+                        entries.forEach(([key, sp]) => {
+                            const tr = document.createElement('tr');
+                            tr.className = "hover:bg-slate-900/60 transition";
+                            const apcerBadge = sp.apcer_pct === 0 
+                                ? '<span class="text-emerald-400 font-bold">0.0% (Aprobado)</span>' 
+                                : `<span class="text-rose-400 font-bold">${sp.apcer_pct.toFixed(1)}%</span>`;
+
+                            tr.innerHTML = `
+                                <td class="py-2 px-3 font-medium text-slate-200">${sp.species_name}</td>
+                                <td class="py-2 px-3 text-center">${sp.presented}</td>
+                                <td class="py-2 px-3 text-center text-emerald-400 font-bold">${sp.blocked}</td>
+                                <td class="py-2 px-3 text-center ${sp.false_acceptances > 0 ? 'text-rose-400 font-bold' : 'text-slate-400'}">${sp.false_acceptances}</td>
+                                <td class="py-2 px-3 text-right">${apcerBadge}</td>
+                            `;
+                            paiBody.appendChild(tr);
+                        });
+                    }
+                }
 
                 // 2. Historial de intentos y promedios reales
                 const histRes = await fetch('/api/history');
                 const h = await histRes.json();
-                const avg = h.summary_averages.observed_bona_fide_averages;
+                const avg = h.summary_averages?.observed_bona_fide_averages || {};
 
-                document.getElementById('avgBonaSnr').textContent = avg.avg_rppg_snr > 0 ? avg.avg_rppg_snr.toFixed(2) : '--';
-                document.getElementById('avgBonaBpm').textContent = avg.avg_rppg_bpm > 0 ? avg.avg_rppg_bpm.toFixed(1) + ' BPM' : '--';
-                document.getElementById('avgBonaRef').textContent = avg.avg_reflectance_score > 0 ? avg.avg_reflectance_score.toFixed(2) : '--';
-                document.getElementById('avgBonaProm').textContent = avg.avg_rppg_prominence > 0 ? avg.avg_rppg_prominence.toFixed(1) + 'x' : '--';
+                document.getElementById('avgBonaSnr').textContent = (avg.avg_rppg_snr && avg.avg_rppg_snr > 0) ? avg.avg_rppg_snr.toFixed(2) : '--';
+                document.getElementById('avgBonaBpm').textContent = (avg.avg_rppg_bpm && avg.avg_rppg_bpm > 0) ? avg.avg_rppg_bpm.toFixed(1) + ' BPM' : '--';
+                document.getElementById('avgBonaRef').textContent = (avg.avg_reflectance_score && avg.avg_reflectance_score > 0) ? avg.avg_reflectance_score.toFixed(2) : '--';
+                document.getElementById('avgBonaProm').textContent = (avg.avg_rppg_prominence && avg.avg_rppg_prominence > 0) ? avg.avg_rppg_prominence.toFixed(1) + 'x' : '--';
 
                 const tbody = document.getElementById('historyTableBody');
                 if (h.recent_attempts && h.recent_attempts.length > 0) {
@@ -1283,6 +1432,7 @@
                         tbody.appendChild(tr);
                     });
                 }
+                lucide.createIcons();
             } catch (e) {
                 console.error("Error cargando métricas e historial:", e);
             }
