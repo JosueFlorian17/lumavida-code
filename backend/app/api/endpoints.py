@@ -478,27 +478,34 @@ async def verify_liveness_and_identity(req: VerificationRequest):
 
         # Reglas de decisión física PAD (ISO/IEC 30107-3)
         # Umbrales del 27/11: reflectancia en tejido cutáneo (corr >= 0.18, specular <= 0.45)
-        # Permite verificación humana fluida sin falsos rechazos ante destellos breves
+        # Nuevo requisito estricto: la puntuación combinada debe ser 100% (>= 1.0) para aceptar
         if specular > 0.45:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
             decision_msg = f"Ataque de pantalla detectado: reflejo especular en cristal ({specular*100:.1f}% > 45%)."
-        elif rep.is_bona_fide or (corr >= 0.18 and rep.combined_score >= 0.40):
+        elif rep.is_bona_fide and rep.combined_score >= 1.0:
+            # Edge report indica bona fide y cumple con el umbral estricto del 100% (1.0)
             is_bona_fide = True
-            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
+            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada con puntuación perfecta (100%)."
+        elif corr >= 0.18 and rep.combined_score >= 1.0:
+            # Fallback basado en reflectancia cuando el reporte no marca explícitamente bona_fide
+            is_bona_fide = True
+            decision_msg = "Muestra biométrica auténtica (Bona Fide) aceptada con puntuación combinada perfecta (100%)."
         elif not ref_is_live_flag and (bpm == 0.0 or snr < 0.20) and corr < 0.14:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = "Ataque de Fotografía Impresa Interceptado: ausencia total de reflectancia y pulso biológico."
         else:
-            is_bona_fide = True
-            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
+            # Cualquier puntuación inferior al 100% se rechaza
+            is_bona_fide = False
+            attack_type = "SPOOF_GENERIC"
+            decision_msg = f"Verificación rechazada: puntuación combinada ({rep.combined_score*100:.1f}%) inferior al 100% requerido."
 
         liveness_decision = {
             "is_bona_fide": is_bona_fide,
             "attack_type": attack_type,
             "combined_score": rep.combined_score,
-            "threshold": 0.40,
+            "threshold": 1.00,
             "details": {
                 "reflectance": {
                     "score": rep.reflectance_score,

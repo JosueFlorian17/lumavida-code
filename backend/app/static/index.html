@@ -1011,8 +1011,8 @@
             const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : (estimatedBpm > 0 ? 0.35 : 0.20);
             const combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
 
-            // FUSIÓN DEL 27/11: permite el paso seguro a humanos si refLive && (rppgLive || combinedScore >= 0.45)
-            const isBonaFide = refLive && (rppgLive || combinedScore >= 0.45);
+            // FUSIÓN ESTRICTA: solo acepta si la puntuación combinada alcanza el 100% (>= 1.0)
+            const isBonaFide = refLive && rppgLive && combinedScore >= 1.0;
 
             const bvpWaveform = detrended.map(v => parseFloat(v.toFixed(3)));
 
@@ -1020,7 +1020,7 @@
                 is_bona_fide: isBonaFide,
                 verdict: isBonaFide ? "BONA_FIDE" : "PRESENTATION_ATTACK",
                 combined_score: combinedScore,
-                threshold: 0.55,
+                threshold: 1.00,
                 reflectance_score: reflectanceScore,
                 reflectance_correlation: maxCorrRounded,
                 specular_ratio: avgSpecularRounded,
