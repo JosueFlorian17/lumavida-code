@@ -445,10 +445,10 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", (45.0 <= bpm <= 135.0 and snr >= 0.35))
         ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", (corr >= 0.18 and specular <= 0.46))
 
-        if specular > 0.52:
+        if specular >= 0.38:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
-            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 52%)."
+            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal templado ({specular*100:.1f}% >= 38%)."
         elif rep.is_bona_fide or (corr >= 0.14 and rep.combined_score >= 0.28) or (rppg_is_live_flag and bpm >= 40.0):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."

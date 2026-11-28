@@ -850,8 +850,17 @@
                 rSum += r;
                 gSum += g;
                 bSum += b;
-                // Detección de reflejo especular anormal (pantallas y cristales reflejan blanco saturado)
-                if (r > 235 && g > 235 && b > 230) {
+
+                // Detección física de reflejo especular en cristal de pantalla (a cualquier nivel de brillo):
+                // En cristal de pantalla (Gorilla Glass, LCD/OLED):
+                // 1. Reflejo especular blanco saturado (pantalla a brillo alto)
+                // 2. Reflejo especular neutro espejo (pantalla a brillo medio o bajo, donde r ≈ g ≈ b con spread < 18)
+                // En piel humana viva: melanina y hemoglobina generan fuerte absorción de azul, por lo que r >> b (spread >= 35)
+                const maxCh = Math.max(r, g, b);
+                const minCh = Math.min(r, g, b);
+                const spread = maxCh - minCh;
+
+                if ((r > 235 && g > 235 && b > 230) || (minCh > 155 && spread < 16)) {
                     specularPixels++;
                 }
             }
@@ -946,12 +955,14 @@
             const maxCorrRounded = parseFloat(maxCorr.toFixed(2));
             const avgSpecularRounded = parseFloat(avgSpecular.toFixed(3));
 
-            // Umbral permisivo de reflectancia: admite cualquier rostro humano legítimo (corr >= 0.14, specular <= 0.50)
-            const refLive = maxCorrRounded >= 0.14 && avgSpecularRounded <= 0.50;
+            // Umbral calibrado de reflectancia: bloquea cristal de pantallas a cualquier nivel de brillo (specular > 0.38)
+            // Admite rostros humanos con correlación válida (corr >= 0.14)
+            const isScreenAttack = avgSpecularRounded > 0.38;
+            const refLive = maxCorrRounded >= 0.14 && !isScreenAttack;
             let refReason = refLive 
                 ? "Reflectancia biológica cutánea consistente con difusión subdérmica."
-                : (avgSpecularRounded > 0.50 
-                    ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 50%), típico de pantalla.`
+                : (isScreenAttack 
+                    ? `Reflejo especular anormal en cristal (${(avgSpecularRounded * 100).toFixed(1)}% > 38%), típico de pantalla (smartphone/monitor/tablet).`
                     : `Correlación espectral insuficiente (${maxCorrRounded} < 0.14).`);
 
             // 2. rPPG: Algoritmo CHROM (Chrominance Method - de Haan & Jeanne)
@@ -1027,11 +1038,14 @@
             const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : (estimatedBpm > 0 ? 0.35 : 0.20);
             const combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
 
-            // FUSIÓN PERMISIVA DE ALTA USABILIDAD HUMANA:
-            // Admite a cualquier usuario humano real si tiene correlación válida (refLive) O rPPG detectado O combinedScore >= 0.32
-            const isBonaFide = (refLive && maxCorrRounded >= 0.14) ||
+            // FUSIÓN RESISTENTE CONTRA PANTALLAS (A CUALQUIER NIVEL DE BRILLO):
+            // 1. Bloquea categóricamente pantallas y monitores (isScreenAttack: reflejo especular en cristal > 38%)
+            // 2. Admite fluidamente a cualquier usuario humano legítimo (refLive O rPPG vivo O combinedScore >= 0.32)
+            const isBonaFide = !isScreenAttack && (
+                               (refLive && maxCorrRounded >= 0.14) ||
                                (rppgLive && combinedScore >= 0.28) ||
-                               (combinedScore >= 0.32 && avgSpecularRounded <= 0.50);
+                               (combinedScore >= 0.32)
+            );
 
             const bvpWaveform = chromAC.map(v => parseFloat(v.toFixed(3)));
 
