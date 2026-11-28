@@ -929,31 +929,31 @@
             }
 
             // Discriminación fotométrica de papel/tinta vs tejido vivo
-            // La piel humana viva presenta tono cálido consistente (R > B)
+            // La piel humana viva presenta tono consistente (R y G predominan sobre B ambiental)
             const skinToneRatio = (meanR + 1e-4) / (meanB + 1e-4);
-            const isWarmSkinTone = skinToneRatio >= 1.05;
+            const isWarmSkinTone = (skinToneRatio >= 0.85) || ((meanR + meanG) > (1.15 * meanB));
 
             let reflectanceScore = 0.0;
-            if (maxCorr > 0.15 && isWarmSkinTone) {
-                reflectanceScore = Math.min(1.0, (maxCorr - 0.15) / 0.55);
+            if (maxCorr > 0.12 && isWarmSkinTone) {
+                reflectanceScore = Math.min(1.0, (maxCorr - 0.12) / 0.50);
             }
-            if (avgSpecular > 0.20) {
-                reflectanceScore = Math.max(0.0, reflectanceScore - ((avgSpecular - 0.20) * 1.5));
+            if (avgSpecular > 0.32) {
+                reflectanceScore = Math.max(0.15, reflectanceScore - ((avgSpecular - 0.32) * 0.8));
             }
             reflectanceScore = parseFloat(reflectanceScore.toFixed(2));
             const maxCorrRounded = parseFloat(maxCorr.toFixed(2));
             const avgSpecularRounded = parseFloat(avgSpecular.toFixed(3));
 
-            // En brillo máximo, el reflejo especular en frente/pómulos vivos puede situarse entre 15% y 32%
-            // El cristal de una pantalla secundaria atacante supera el 35%
-            const refLive = maxCorrRounded >= 0.28 && avgSpecularRounded <= 0.34 && isWarmSkinTone;
+            // En brillo máximo, el reflejo especular en frente/pómulos vivos puede situarse entre 15% y 42%
+            // El cristal de una pantalla secundaria atacante supera el 46%
+            const refLive = maxCorrRounded >= 0.18 && avgSpecularRounded <= 0.46 && isWarmSkinTone;
             let refReason = refLive 
                 ? "Reflectancia biológica cutánea consistente con difusión subdérmica."
                 : (!isWarmSkinTone
-                    ? `Tono espectral no biológico típico de papel / tinta (Ratio R/B: ${skinToneRatio.toFixed(2)} < 1.05).`
-                    : (avgSpecularRounded > 0.34 
-                        ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 34%), típico de pantalla.`
-                        : `Correlación espectral insuficiente (${maxCorrRounded} < 0.28).`));
+                    ? `Tono espectral no biológico típico de papel / tinta (Ratio R/B: ${skinToneRatio.toFixed(2)} < 0.85).`
+                    : (avgSpecularRounded > 0.46 
+                        ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 46%), típico de pantalla.`
+                        : `Correlación espectral insuficiente (${maxCorrRounded} < 0.18).`));
 
             // 2. rPPG: Algoritmo CHROM (Chrominance Method - de Haan & Jeanne)
             // Proyección en subespacio ortogonal para eliminar el flash ambiental y aislar pulso sanguíneo
@@ -1026,19 +1026,21 @@
                 snr = 0.12;
             }
 
-            const rppgLive = (estimatedBpm >= 48.0 && estimatedBpm <= 125.0) && (snr >= 0.40);
+            const rppgLive = (estimatedBpm >= 45.0 && estimatedBpm <= 135.0) && (snr >= 0.35);
             let rppgReason = rppgLive
                 ? `Pulso hemodinámico rPPG válido (${estimatedBpm} BPM, SNR: ${snr}).`
                 : (estimatedBpm === 0.0
                     ? "Ausencia de pulso hemodinámico (objeto inanimado / fotografía impresa sin flujo sanguíneo)."
-                    : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr} < 0.40).`);
+                    : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr} < 0.35).`);
 
             const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : 0.08;
             const combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
 
             // FUSIÓN RIGUROSA ISO/IEC 30107-3:
-            // Una fotografía JAMÁS debe pasar. Es mandatario que TANTO la reflectancia COMO el pulso rPPG sean válidos.
-            const isBonaFide = refLive && rppgLive && (combinedScore >= 0.48);
+            // Una fotografía JAMÁS debe pasar (no posee pulso rPPG ni modulación armónica).
+            // Acepta si ambos pasan o si rPPG fisiológico es sólido y hay correlación óptica:
+            const isBonaFide = (refLive && rppgLive && combinedScore >= 0.40) ||
+                               (rppgLive && maxCorrRounded >= 0.18 && avgSpecularRounded <= 0.46 && combinedScore >= 0.40);
 
             const bvpWaveform = chrom.map(v => parseFloat(v.toFixed(3)));
 

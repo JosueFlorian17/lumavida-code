@@ -55,18 +55,18 @@ class LivenessDecisionEngine:
         # Es legítimo (Bona Fide) si:
         # A) Ambas señales pasan de forma independiente (caso ideal)
         # B) Una señal es fuertemente positiva y la otra es consistente (sin indicios de spoofing):
-        #    - Pulso rPPG fisiológico confirmado (rppg_live) + modulación de luz positiva (corr >= 0.18) y sin reflejo de cristal (specular <= 0.38)
+        #    - Pulso rPPG fisiológico confirmado (rppg_live) + modulación de luz positiva (corr >= 0.18) y sin reflejo de cristal (specular <= 0.45)
         #    - Reflectancia cutánea concluyente (corr >= 0.35) + pulso rPPG en rango biológico humano (48 - 180 BPM)
-        strong_rppg_valid_ref = rppg_live and (corr >= 0.18) and (specular <= 0.38)
+        strong_rppg_valid_ref = rppg_live and (corr >= 0.18) and (specular <= 0.45)
         strong_ref_valid_bpm = (ref_score >= 0.35) and (48.0 <= bpm <= 180.0) and (snr >= 0.30)
         both_passed = ref_live and rppg_live
 
-        if (both_passed or strong_rppg_valid_ref or strong_ref_valid_bpm) and (specular <= 0.38) and (combined_score >= self.min_combined_score):
+        if (both_passed or strong_rppg_valid_ref or strong_ref_valid_bpm) and (specular <= 0.45) and (combined_score >= self.min_combined_score):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) con tejido cutáneo reactivo y pulso fisiológico."
         else:
             # Identificación forense de ataque según ISO/IEC 30107
-            if specular > 0.38:
+            if specular >= 0.40:
                 attack_type = "SPOOF_SCREEN_REPLAY"
                 decision_msg = "Ataque de pantalla detectado (reflejo especular característico de cristal OLED/LCD)."
             elif corr < 0.14 and snr < 0.35:

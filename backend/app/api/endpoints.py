@@ -433,27 +433,30 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         decision_msg = ""
 
         # Reglas de decisión física PAD (ISO/IEC 30107-3)
-        # Una foto impresa o pantalla NUNCA puede ser Bona Fide sin pulso fisiológico verificable
+        # Calibradas para operar fiablemente con cámaras RGB móviles a brillo máximo
         rep_details = getattr(rep, "details", None) or {}
-        rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", rep.is_bona_fide if (bpm >= 45.0 and snr >= 0.35) else False)
-        ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", rep.is_bona_fide if (corr >= 0.25 and specular <= 0.35) else False)
+        rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", (45.0 <= bpm <= 135.0 and snr >= 0.35))
+        ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", (corr >= 0.18 and specular <= 0.46))
 
-        if specular > 0.35:
+        if specular > 0.46:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
-            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 35%)."
-        elif bpm < 45.0 or (bpm == 0.0 and snr < 0.35) or not rppg_is_live_flag:
+            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 46%)."
+        elif (bpm == 0.0 or bpm < 45.0) and snr < 0.35:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = (
                 f"Ataque de Fotografía Impresa Interceptado: ausencia de pulso microvascular fisiológico "
                 f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un objeto inanimado o fotografía no posee flujo sanguíneo."
             )
-        elif rep.reflectance_score < 0.25 or corr < 0.22 or not ref_is_live_flag:
+        elif rep.reflectance_score < 0.10 and corr < 0.15 and not ref_is_live_flag:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = "Ataque de Fotografía Impresa Interceptado: dispersión espectral plana típica de papel sin difusión dérmica."
-        elif rep.is_bona_fide and rep.combined_score >= 0.45:
+        elif (rppg_is_live_flag or (45.0 <= bpm <= 135.0 and snr >= 0.35)) and (corr >= 0.18) and (specular <= 0.46):
+            is_bona_fide = True
+            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
+        elif rep.is_bona_fide and rep.combined_score >= 0.40:
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
         else:
@@ -465,18 +468,18 @@ async def verify_liveness_and_identity(req: VerificationRequest):
             "is_bona_fide": is_bona_fide,
             "attack_type": attack_type,
             "combined_score": rep.combined_score,
-            "threshold": 0.45,
+            "threshold": 0.40,
             "details": {
                 "reflectance": {
                     "score": rep.reflectance_score,
                     "reflectance_score": rep.reflectance_score,
                     "correlation": rep.reflectance_correlation,
                     "specular_ratio": rep.specular_ratio,
-                    "is_live": is_bona_fide and specular <= 0.38,
+                    "is_live": is_bona_fide and specular <= 0.46,
                     "reason": (
                         "Reflectancia biológica cutánea consistente con difusión subdérmica."
-                        if (is_bona_fide and specular <= 0.38)
-                        else ("Reflejo especular alto (>38%), típico de pantalla." if specular > 0.38 else "Correlación espectral insuficiente")
+                        if (is_bona_fide and specular <= 0.46)
+                        else ("Reflejo especular alto (>46%), típico de pantalla." if specular > 0.46 else "Correlación espectral insuficiente")
                     )
                 },
                 "rppg": {
@@ -485,10 +488,10 @@ async def verify_liveness_and_identity(req: VerificationRequest):
                     "confidence": rep.combined_score,
                     "prominence_ratio": rep.rppg_prominence or 1.2,
                     "bvp_waveform": rep.rppg_waveform_preview or [],
-                    "is_live": is_bona_fide and snr >= 0.38,
+                    "is_live": is_bona_fide and snr >= 0.35,
                     "reason": (
                         f"Pulso hemodinámico rPPG válido ({rep.rppg_bpm} BPM, SNR: {rep.rppg_snr})"
-                        if (is_bona_fide and snr >= 0.38)
+                        if (is_bona_fide and snr >= 0.35)
                         else "Señal rPPG insuficiente o fuera de rango fisiológico"
                     )
                 }
