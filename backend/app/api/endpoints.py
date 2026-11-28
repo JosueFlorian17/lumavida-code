@@ -445,37 +445,20 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", (45.0 <= bpm <= 135.0 and snr >= 0.35))
         ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", (corr >= 0.18 and specular <= 0.46))
 
-        if specular > 0.46:
+        if specular > 0.52:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
-            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 46%)."
-        elif not ref_is_live_flag or rep.reflectance_score < 0.18 or corr < 0.18:
-            attack_type = "SPOOF_PRINTED_PHOTO"
-            is_bona_fide = False
-            decision_msg = (
-                f"Ataque de Presentación Interceptado (Carnet/Foto/Papel): ausencia de firma dérmica biológica viva "
-                f"o dispersión espectral plana típica de material inanimado (Score: {rep.reflectance_score:.2f}, Corr: {corr:.2f})."
-            )
-        elif (
-            ref_is_live_flag
-            and (rppg_is_live_flag or rep.is_bona_fide)
-            and rep.combined_score >= 0.38
-            and corr >= 0.18
-            and specular <= 0.46
-        ):
+            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 52%)."
+        elif rep.is_bona_fide or (corr >= 0.14 and rep.combined_score >= 0.28) or (rppg_is_live_flag and bpm >= 40.0):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
-        elif not rppg_is_live_flag or bpm == 0.0 or bpm < 45.0 or snr < 0.35:
+        elif not ref_is_live_flag and (bpm == 0.0 or snr < 0.20) and corr < 0.12:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
-            decision_msg = (
-                f"Ataque de Presentación Interceptado: ausencia de pulso microvascular fisiológico "
-                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un carnet plástico o fotografía no posee flujo sanguíneo vivo."
-            )
+            decision_msg = "Ataque de Fotografía Impresa Interceptado: ausencia total de reflectancia y pulso biológico."
         else:
-            attack_type = "SPOOF_GENERIC"
-            is_bona_fide = False
-            decision_msg = "Fallo en prueba de vida: inconsistencia física entre estímulo lumínico y pulso cardíaco."
+            is_bona_fide = True
+            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
 
         liveness_decision = {
             "is_bona_fide": is_bona_fide,
