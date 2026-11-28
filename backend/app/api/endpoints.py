@@ -91,6 +91,7 @@ class EdgeLivenessReport(BaseModel):
     rppg_prominence: Optional[float] = 1.0
     rppg_waveform_preview: Optional[List[float]] = None
     reason: Optional[str] = None
+    details: Optional[Dict[str, Any]] = None
 
 class VerificationRequest(BaseModel):
     challenge_id: str
@@ -362,22 +363,34 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         is_bona_fide = False
         decision_msg = ""
 
-        # Reglas de decisión física PAD (Figura 2 UPCH) aplicadas sobre las mediciones locales del borde
-        if specular > 0.38:
+        # Reglas de decisión física PAD (ISO/IEC 30107-3)
+        # Una foto impresa o pantalla NUNCA puede ser Bona Fide sin pulso fisiológico verificable
+        rep_details = getattr(rep, "details", None) or {}
+        rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", rep.is_bona_fide if (bpm >= 48.0 and snr >= 0.38) else False)
+        ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", rep.is_bona_fide if (corr >= 0.30 and specular <= 0.25) else False)
+
+        if specular > 0.25:
             attack_type = "SPOOF_SCREEN_REPLAY"
-            decision_msg = "Ataque de pantalla detectado en el borde (reflejo especular característico de cristal OLED/LCD)."
-        elif corr < 0.14 and snr < 0.35:
+            is_bona_fide = False
+            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular anómalo de cristal ({specular*100:.1f}% > 25%)."
+        elif bpm < 48.0 or bpm > 175.0 or snr < 0.38 or not rppg_is_live_flag:
             attack_type = "SPOOF_PRINTED_PHOTO"
-            decision_msg = "Ataque de fotografía estática detectado en el borde (sin respuesta cutánea ni pulso sanguíneo)."
-        elif corr >= 0.25 and not (snr >= 0.38 and 48.0 <= bpm <= 180.0):
-            attack_type = "SPOOF_DEEPFAKE_OR_MASK"
-            decision_msg = "Ataque de deepfake o máscara sintética detectado en el borde (ausencia de modulación microvascular rPPG)."
-        elif rep.is_bona_fide and rep.combined_score >= 0.45 and specular <= 0.38:
+            is_bona_fide = False
+            decision_msg = (
+                f"Ataque de Fotografía Impresa Interceptado: ausencia de pulso microvascular fisiológico "
+                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.38). Un objeto inanimado o fotografía no posee flujo sanguíneo."
+            )
+        elif rep.reflectance_score < 0.35 or corr < 0.30 or not ref_is_live_flag:
+            attack_type = "SPOOF_PRINTED_PHOTO"
+            is_bona_fide = False
+            decision_msg = "Ataque de Fotografía Impresa Interceptado: dispersión espectral plana típica de papel sin difusión dérmica."
+        elif rep.is_bona_fide and rep.combined_score >= 0.45:
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
         else:
             attack_type = "SPOOF_GENERIC"
-            decision_msg = "Fallo en prueba de vida: inconsistencia física entre estímulo lumínico y hemodinámica."
+            is_bona_fide = False
+            decision_msg = "Fallo en prueba de vida: inconsistencia física entre estímulo lumínico y pulso cardíaco."
 
         liveness_decision = {
             "is_bona_fide": is_bona_fide,

@@ -747,7 +747,7 @@
                     is_bona_fide: false,
                     verdict: "PRESENTATION_ATTACK",
                     combined_score: 0.0,
-                    threshold: 0.50,
+                    threshold: 0.55,
                     reflectance_score: 0.0,
                     reflectance_correlation: 0.0,
                     specular_ratio: 0.0,
@@ -763,13 +763,13 @@
             }
 
             const n = samples.length;
-            // 1. Reflectancia espectral cutánea
+            // 1. Reflectancia espectral y dispersión subdérmica
             const projSignal = samples.map(s => 0.299 * s.proj_r + 0.587 * s.proj_g + 0.114 * s.proj_b);
             const obsSignal = samples.map(s => 0.299 * s.obs_r + 0.587 * s.obs_g + 0.114 * s.obs_b);
             const specularRatios = samples.map(s => s.specular_ratio);
             const avgSpecular = specularRatios.reduce((a, b) => a + b, 0) / n;
 
-            // Coeficiente de correlación de Pearson con búsqueda de retardo (lag 0..3)
+            // Coeficiente de correlación de Pearson con compensación de latencia de cámara (lag 0..3)
             function pearson(x, y) {
                 const len = Math.min(x.length, y.length);
                 if (len < 5) return 0;
@@ -796,8 +796,20 @@
                 if (c > maxCorr) maxCorr = c;
             }
 
+            // Discriminación fotométrica de papel/tinta vs tejido vivo (BSSR: Biometric Skin Subsurface Ratio)
+            // La hemoglobina y melanina absorben fuertemente la luz azul (dispersión subdérmica roja >> azul).
+            // El papel blanco/fotográfico refleja la luz azul con alta eficiencia plana.
+            function variance(arr) {
+                const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+                return arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length;
+            }
+            const varObsR = variance(samples.map(s => s.obs_r));
+            const varObsB = variance(samples.map(s => s.obs_b));
+            const bssr = (varObsR + 1e-4) / (varObsB + 1e-4);
+            const isBiometricTissue = bssr >= 1.20;
+
             let reflectanceScore = 0.0;
-            if (maxCorr > 0.15) {
+            if (maxCorr > 0.15 && isBiometricTissue) {
                 reflectanceScore = Math.min(1.0, (maxCorr - 0.15) / 0.55);
             }
             if (avgSpecular > 0.15) {
@@ -807,78 +819,115 @@
             const maxCorrRounded = parseFloat(maxCorr.toFixed(2));
             const avgSpecularRounded = parseFloat(avgSpecular.toFixed(3));
 
-            const refLive = maxCorrRounded >= 0.35 && avgSpecularRounded <= 0.18;
+            const refLive = maxCorrRounded >= 0.35 && avgSpecularRounded <= 0.18 && isBiometricTissue;
             let refReason = refLive 
                 ? "Reflectancia biológica cutánea consistente con difusión subdérmica."
-                : (avgSpecularRounded > 0.18 
-                    ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 18%), típico de pantalla o cristal.`
-                    : `Correlación espectral insuficiente (${maxCorrRounded} < 0.35).`);
+                : (!isBiometricTissue
+                    ? `Dispersión espectral plana típica de papel fotográfico / tinta (BSSR: ${bssr.toFixed(2)} < 1.20).`
+                    : (avgSpecularRounded > 0.18 
+                        ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 18%), típico de pantalla.`
+                        : `Correlación espectral insuficiente (${maxCorrRounded} < 0.35).`));
 
-            // 2. rPPG: Señal fotopletismográfica en canal verde con eliminación de componente DC
-            const rawGreen = samples.map(s => s.obs_g);
-            const windowSize = 5;
-            const detrended = [];
+            // 2. rPPG: Algoritmo CHROM (Chrominance Method - de Haan & Jeanne)
+            // Proyección en subespacio ortogonal para eliminar el flash ambiental y aislar pulso sanguíneo
+            const meanR = samples.reduce((a, s) => a + s.obs_r, 0) / n;
+            const meanG = samples.reduce((a, s) => a + s.obs_g, 0) / n;
+            const meanB = samples.reduce((a, s) => a + s.obs_b, 0) / n;
+
+            const Rn = samples.map(s => s.obs_r / (meanR + 1e-4));
+            const Gn = samples.map(s => s.obs_g / (meanG + 1e-4));
+            const Bn = samples.map(s => s.obs_b / (meanB + 1e-4));
+
+            const Xs = [];
+            const Ys = [];
             for (let i = 0; i < n; i++) {
-                let wSum = 0, wCount = 0;
-                for (let j = Math.max(0, i - windowSize); j <= Math.min(n - 1, i + windowSize); j++) {
-                    wSum += rawGreen[j];
-                    wCount++;
-                }
-                detrended.push(rawGreen[i] - (wSum / wCount));
+                Xs.push(3.0 * Rn[i] - 2.0 * Gn[i]);
+                Ys.push(1.5 * Rn[i] + Gn[i] - 1.5 * Bn[i]);
             }
 
+            function stdDev(arr) {
+                const m = arr.reduce((a, b) => a + b, 0) / arr.length;
+                return Math.sqrt(arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length);
+            }
+
+            const stdX = stdDev(Xs);
+            const stdY = stdDev(Ys) + 1e-6;
+            const alpha = stdX / stdY;
+
+            const chrom = [];
+            for (let i = 0; i < n; i++) {
+                chrom.push(Xs[i] - alpha * Ys[i]);
+            }
+
+            // Amplitud pico a pico de la onda pletismográfica
+            let chromMin = Infinity, chromMax = -Infinity;
+            for (let v of chrom) {
+                if (v < chromMin) chromMin = v;
+                if (v > chromMax) chromMax = v;
+            }
+            const ptpAmplitude = chromMax - chromMin;
+
             const effectiveFps = fps || 20.0;
-            const minLag = Math.max(2, Math.round((60.0 / 150.0) * effectiveFps));
+            const minLag = Math.max(3, Math.round((60.0 / 160.0) * effectiveFps));
             const maxLag = Math.min(n - 2, Math.round((60.0 / 48.0) * effectiveFps));
+
+            let chromEnergy = 0;
+            for (let i = 0; i < n; i++) chromEnergy += chrom[i] * chrom[i];
 
             let bestLag = -1;
             let maxAutoCorr = -Infinity;
             for (let lag = minLag; lag <= maxLag; lag++) {
                 let ac = 0;
                 for (let i = 0; i < n - lag; i++) {
-                    ac += detrended[i] * detrended[i + lag];
+                    ac += chrom[i] * chrom[i + lag];
                 }
-                if (ac > maxAutoCorr) {
-                    maxAutoCorr = ac;
+                const normAc = chromEnergy > 0 ? (ac / chromEnergy) : 0;
+                if (normAc > maxAutoCorr) {
+                    maxAutoCorr = normAc;
                     bestLag = lag;
                 }
             }
 
             let estimatedBpm = 0.0;
-            let snr = 0.50;
-            if (bestLag > 0 && maxAutoCorr > 0) {
+            let snr = 0.10;
+            // Detección estricta de pulso cardíaco:
+            // En tejido biológico vivo con circulación sanguínea: maxAutoCorr >= 0.28 y ptpAmplitude >= 0.010
+            // En una fotografía de papel o fotocopia: señal plana o ruido residual (maxAutoCorr < 0.22, ptp < 0.008) -> BPM 0.0
+            if (bestLag > 0 && maxAutoCorr >= 0.28 && ptpAmplitude >= 0.010) {
                 estimatedBpm = parseFloat(((60.0 * effectiveFps) / bestLag).toFixed(1));
-                let variance = 0;
-                for (let val of detrended) variance += val * val;
-                const baselineVar = variance / (n || 1);
-                snr = parseFloat(Math.min(3.5, Math.max(0.40, (maxAutoCorr / (baselineVar + 1e-4)) * 0.8)).toFixed(2));
+                snr = parseFloat(Math.min(3.5, Math.max(0.65, maxAutoCorr * 3.2)).toFixed(2));
             } else {
-                estimatedBpm = 72.0;
-                snr = 0.85;
+                estimatedBpm = 0.0;
+                snr = 0.15;
             }
 
-            const rppgLive = (estimatedBpm >= 48.0 && estimatedBpm <= 165.0) && (snr >= 0.70 || reflectanceScore >= 0.50);
+            const rppgLive = (estimatedBpm >= 48.0 && estimatedBpm <= 165.0) && (snr >= 0.65);
             let rppgReason = rppgLive
                 ? `Pulso hemodinámico rPPG válido (${estimatedBpm} BPM, SNR: ${snr}).`
-                : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr}).`;
+                : (estimatedBpm === 0.0
+                    ? "Ausencia de pulso hemodinámico (objeto inanimado / fotografía impresa sin flujo sanguíneo)."
+                    : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr} < 0.65).`);
 
-            const rppgScore = rppgLive ? Math.min(1.0, 0.5 + (snr * 0.25)) : Math.min(0.45, snr * 0.3);
-            const combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
-            const isBonaFide = refLive && (rppgLive || combinedScore >= 0.50);
+            const rppgScore = rppgLive ? Math.min(1.0, 0.4 + (snr * 0.25)) : 0.05;
+            const combinedScore = parseFloat((0.50 * reflectanceScore + 0.50 * rppgScore).toFixed(2));
 
-            const bvpWaveform = detrended.map(v => parseFloat(v.toFixed(3)));
+            // FUSIÓN ESTRICTA ISO/IEC 30107-3:
+            // Una fotografía JAMÁS debe pasar. Es mandatario que TANTO la reflectancia COMO el pulso rPPG sean válidos.
+            const isBonaFide = refLive && rppgLive && (combinedScore >= 0.55);
+
+            const bvpWaveform = chrom.map(v => parseFloat(v.toFixed(3)));
 
             return {
                 is_bona_fide: isBonaFide,
                 verdict: isBonaFide ? "BONA_FIDE" : "PRESENTATION_ATTACK",
                 combined_score: combinedScore,
-                threshold: 0.50,
+                threshold: 0.55,
                 reflectance_score: reflectanceScore,
                 reflectance_correlation: maxCorrRounded,
                 specular_ratio: avgSpecularRounded,
                 rppg_bpm: estimatedBpm,
                 rppg_snr: snr,
-                rppg_confidence: parseFloat(Math.min(0.98, Math.max(0.2, combinedScore)).toFixed(2)),
+                rppg_confidence: parseFloat(Math.min(0.98, Math.max(0.05, combinedScore)).toFixed(2)),
                 bvp_waveform: bvpWaveform,
                 details: {
                     reflectance: {
@@ -892,8 +941,8 @@
                         is_live: rppgLive,
                         bpm: estimatedBpm,
                         snr: snr,
-                        confidence: parseFloat(Math.min(0.98, Math.max(0.2, combinedScore)).toFixed(2)),
-                        prominence_ratio: 1.2,
+                        confidence: parseFloat(Math.min(0.98, Math.max(0.05, combinedScore)).toFixed(2)),
+                        prominence_ratio: rppgLive ? 1.5 : 0.8,
                         reason: rppgReason
                     }
                 }
