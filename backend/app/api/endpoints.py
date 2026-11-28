@@ -366,21 +366,21 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         # Reglas de decisión física PAD (ISO/IEC 30107-3)
         # Una foto impresa o pantalla NUNCA puede ser Bona Fide sin pulso fisiológico verificable
         rep_details = getattr(rep, "details", None) or {}
-        rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", rep.is_bona_fide if (bpm >= 48.0 and snr >= 0.38) else False)
-        ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", rep.is_bona_fide if (corr >= 0.30 and specular <= 0.25) else False)
+        rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", rep.is_bona_fide if (bpm >= 45.0 and snr >= 0.35) else False)
+        ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", rep.is_bona_fide if (corr >= 0.25 and specular <= 0.35) else False)
 
-        if specular > 0.25:
+        if specular > 0.35:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
-            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular anómalo de cristal ({specular*100:.1f}% > 25%)."
-        elif bpm < 48.0 or bpm > 175.0 or snr < 0.38 or not rppg_is_live_flag:
+            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 35%)."
+        elif bpm < 45.0 or (bpm == 0.0 and snr < 0.35) or not rppg_is_live_flag:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = (
                 f"Ataque de Fotografía Impresa Interceptado: ausencia de pulso microvascular fisiológico "
-                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.38). Un objeto inanimado o fotografía no posee flujo sanguíneo."
+                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un objeto inanimado o fotografía no posee flujo sanguíneo."
             )
-        elif rep.reflectance_score < 0.35 or corr < 0.30 or not ref_is_live_flag:
+        elif rep.reflectance_score < 0.25 or corr < 0.22 or not ref_is_live_flag:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = "Ataque de Fotografía Impresa Interceptado: dispersión espectral plana típica de papel sin difusión dérmica."
