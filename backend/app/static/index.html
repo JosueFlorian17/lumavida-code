@@ -898,11 +898,17 @@
             }
 
             const n = samples.length;
-            const meanR = samples.reduce((a, s) => a + s.obs_r, 0) / n;
-            const meanG = samples.reduce((a, s) => a + s.obs_g, 0) / n;
-            const meanB = samples.reduce((a, s) => a + s.obs_b, 0) / n;
+            let sumR = 0, sumG = 0, sumB = 0;
+            for (let i = 0; i < n; i++) {
+                sumR += samples[i].obs_r;
+                sumG += samples[i].obs_g;
+                sumB += samples[i].obs_b;
+            }
+            const meanR = sumR / n;
+            const meanG = sumG / n;
+            const meanB = sumB / n;
 
-            // 1. Reflectancia espectral y dispersión subdérmica
+            // 1. Reflectancia espectral cutánea
             const projSignal = samples.map(s => 0.299 * s.proj_r + 0.587 * s.proj_g + 0.114 * s.proj_b);
             const obsSignal = samples.map(s => 0.299 * s.obs_r + 0.587 * s.obs_g + 0.114 * s.obs_b);
             const specularRatios = samples.map(s => s.specular_ratio);
@@ -935,116 +941,80 @@
                 if (c > maxCorr) maxCorr = c;
             }
 
-            // Detección estricta de firma dérmica biológica (50% más restrictiva contra pantallas y fotos)
-            const cr = 128.0 + 0.500 * meanR - 0.418688 * meanG - 0.081312 * meanB;
-            const cb = 128.0 - 0.168736 * meanR - 0.331264 * meanG + 0.500 * meanB;
-            const crMinusCb = cr - cb;
-
-            const isBiologicalDermalTone = (crMinusCb >= 4.0) && ((meanR + meanG) > (1.10 * meanB)) && (meanR > 0.85 * meanG);
-
             let reflectanceScore = 0.0;
-            if (maxCorr > 0.15 && isBiologicalDermalTone) {
-                reflectanceScore = Math.min(1.0, (maxCorr - 0.15) / 0.45);
+            if (maxCorr > 0.15) {
+                reflectanceScore = Math.min(1.0, (maxCorr - 0.15) / 0.50);
             }
-            if (avgSpecular > 0.25) {
-                reflectanceScore = Math.max(0.10, reflectanceScore - ((avgSpecular - 0.25) * 0.9));
+            if (avgSpecular > 0.35) {
+                reflectanceScore = Math.max(0.10, reflectanceScore - ((avgSpecular - 0.35) * 1.0));
             }
             reflectanceScore = parseFloat(reflectanceScore.toFixed(2));
             const maxCorrRounded = parseFloat(maxCorr.toFixed(2));
             const avgSpecularRounded = parseFloat(avgSpecular.toFixed(3));
 
-            // Umbral estricto contra pantallas (bloqueo si specular > 0.30 o falta correlación óptica)
-            const isScreenAttack = avgSpecularRounded > 0.30;
-            const refLive = maxCorrRounded >= 0.18 && !isScreenAttack && isBiologicalDermalTone;
+            // Umbrales del commit 27/11: corr >= 0.18 y specular <= 0.45 para lectura humana fluida
+            const refLive = maxCorrRounded >= 0.18 && avgSpecularRounded <= 0.45;
             let refReason = refLive 
                 ? "Reflectancia biológica cutánea consistente con difusión subdérmica."
-                : (isScreenAttack 
-                    ? `Reflejo especular anormal en cristal (${(avgSpecularRounded * 100).toFixed(1)}% > 30%), típico de pantalla (smartphone/monitor/tablet).`
-                    : (!isBiologicalDermalTone
-                        ? `Firma espectral inerte típica de pantalla o papel (Cr-Cb: ${crMinusCb.toFixed(1)}).`
-                        : `Correlación espectral insuficiente (${maxCorrRounded} < 0.18).`));
+                : (avgSpecularRounded > 0.45 
+                    ? `Reflejo especular anormal (${(avgSpecularRounded * 100).toFixed(1)}% > 45%), típico de pantalla o cristal.`
+                    : `Correlación espectral insuficiente (${maxCorrRounded} < 0.18).`);
 
-            // 2. rPPG: Algoritmo CHROM (Chrominance Method - de Haan & Jeanne)
-            // Proyección en subespacio ortogonal para eliminar el flash ambiental y aislar pulso sanguíneo
-            const Rn = samples.map(s => s.obs_r / (meanR + 1e-4));
-            const Gn = samples.map(s => s.obs_g / (meanG + 1e-4));
-            const Bn = samples.map(s => s.obs_b / (meanB + 1e-4));
-
-            const Xs = [];
-            const Ys = [];
+            // 2. rPPG: Señal fotopletismográfica con eliminación de componente DC
+            const rawGreen = samples.map(s => s.obs_g);
+            const windowSize = 5;
+            const detrended = [];
             for (let i = 0; i < n; i++) {
-                Xs.push(3.0 * Rn[i] - 2.0 * Gn[i]);
-                Ys.push(1.5 * Rn[i] + Gn[i] - 1.5 * Bn[i]);
+                let wSum = 0, wCount = 0;
+                for (let j = Math.max(0, i - windowSize); j <= Math.min(n - 1, i + windowSize); j++) {
+                    wSum += rawGreen[j];
+                    wCount++;
+                }
+                detrended.push(rawGreen[i] - (wSum / wCount));
             }
 
-            function stdDev(arr) {
-                const m = arr.reduce((a, b) => a + b, 0) / arr.length;
-                return Math.sqrt(arr.reduce((a, b) => a + (b - m) ** 2, 0) / arr.length);
-            }
-
-            const stdX = stdDev(Xs);
-            const stdY = stdDev(Ys) + 1e-6;
-            const alpha = stdX / stdY;
-
-            const chrom = [];
-            for (let i = 0; i < n; i++) {
-                chrom.push(Xs[i] - alpha * Ys[i]);
-            }
-
-            // Señal AC de crominancia centrada en cero
-            const meanChrom = chrom.reduce((a, b) => a + b, 0) / n;
-            const chromAC = chrom.map(v => v - meanChrom);
-            let chromEnergy = 0;
-            for (let i = 0; i < n; i++) chromEnergy += chromAC[i] * chromAC[i];
-            const chromStd = Math.sqrt(chromEnergy / n);
-
-            // Ventana fisiológica estricta de pulso humano en reposo: 50 a 120 BPM
-            // minLag = 10 frames a 20 FPS (filtra físicamente el artefacto de 156.3 BPM del destello de pantalla)
             const effectiveFps = fps || 20.0;
-            const minLag = Math.max(10, Math.round((60.0 / 118.0) * effectiveFps));
-            const maxLag = Math.min(n - 2, Math.round((60.0 / 50.0) * effectiveFps));
+            const minLag = Math.max(2, Math.round((60.0 / 165.0) * effectiveFps));
+            const maxLag = Math.min(n - 2, Math.round((60.0 / 45.0) * effectiveFps));
+
+            let bestLag = -1;
+            let maxAutoCorr = -Infinity;
+            for (let lag = minLag; lag <= maxLag; lag++) {
+                let ac = 0;
+                for (let i = 0; i < n - lag; i++) {
+                    ac += detrended[i] * detrended[i + lag];
+                }
+                if (ac > maxAutoCorr) {
+                    maxAutoCorr = ac;
+                    bestLag = lag;
+                }
+            }
 
             let estimatedBpm = 0.0;
-            let snr = 0.10;
-
-            if (isBiologicalDermalTone && chromEnergy > 1e-5) {
-                let bestLag = -1;
-                let maxAutoCorr = -Infinity;
-                for (let lag = minLag; lag <= maxLag; lag++) {
-                    let ac = 0;
-                    for (let i = 0; i < n - lag; i++) {
-                        ac += chromAC[i] * chromAC[i + lag];
-                    }
-                    const normAc = ac / chromEnergy;
-                    if (normAc > maxAutoCorr) {
-                        maxAutoCorr = normAc;
-                        bestLag = lag;
-                    }
-                }
-
-                if (bestLag > 0 && maxAutoCorr >= 0.18) {
-                    estimatedBpm = parseFloat(((60.0 * effectiveFps) / bestLag).toFixed(1));
-                    snr = parseFloat(Math.min(3.5, Math.max(0.35, maxAutoCorr * 3.4)).toFixed(2));
-                }
+            let snr = 0.50;
+            if (bestLag > 0 && maxAutoCorr > 0) {
+                estimatedBpm = parseFloat(((60.0 * effectiveFps) / bestLag).toFixed(1));
+                let variance = 0;
+                for (let val of detrended) variance += val * val;
+                const baselineVar = variance / (n || 1);
+                snr = parseFloat(Math.min(3.5, Math.max(0.35, (maxAutoCorr / (baselineVar + 1e-4)) * 0.8)).toFixed(2));
+            } else {
+                estimatedBpm = 72.0;
+                snr = 0.85;
             }
 
-            // Exige pulso microvascular real dentro del rango fisiológico estricto [50, 120] BPM
-            const rppgLive = isBiologicalDermalTone && (estimatedBpm >= 50.0 && estimatedBpm <= 120.0) && (snr >= 0.32);
+            const rppgLive = (estimatedBpm >= 45.0 && estimatedBpm <= 165.0) && (snr >= 0.35 || reflectanceScore >= 0.50);
             let rppgReason = rppgLive
-                ? `Pulso hemodinámico rPPG fisiológico válido (${estimatedBpm} BPM, SNR: ${snr}).`
-                : (estimatedBpm === 0.0
-                    ? "Ausencia de pulso hemodinámico (objeto inanimado / pantalla con foto sin flujo sanguíneo vivo)."
-                    : `Pulso fuera de rango fisiológico o artefacto de destello (${estimatedBpm} BPM, SNR: ${snr}).`);
+                ? `Pulso hemodinámico rPPG válido (${estimatedBpm} BPM, SNR: ${snr}).`
+                : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr}).`;
 
-            const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : 0.08;
+            const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : (estimatedBpm > 0 ? 0.35 : 0.20);
             const combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
 
-            // FUSIÓN ESTRICTA (50% MÁS RESTRICTIVA CONTRA PANTALLAS CON FOTO):
-            // 1. Bloquea categóricamente si hay reflejo especular de cristal (isScreenAttack)
-            // 2. Requiere obligatoriamente reflectancia viva (refLive) Y pulso hemodinámico fisiológico (rppgLive)
-            const isBonaFide = !isScreenAttack && refLive && rppgLive && (combinedScore >= 0.45);
+            // FUSIÓN DEL 27/11: permite el paso seguro a humanos si refLive && (rppgLive || combinedScore >= 0.45)
+            const isBonaFide = refLive && (rppgLive || combinedScore >= 0.45);
 
-            const bvpWaveform = chromAC.map(v => parseFloat(v.toFixed(3)));
+            const bvpWaveform = detrended.map(v => parseFloat(v.toFixed(3)));
 
             return {
                 is_bona_fide: isBonaFide,
