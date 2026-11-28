@@ -58,6 +58,16 @@ def test_api_metrics_endpoint():
     assert species["photo_print"]["apcer_pct"] == 0.0
 
     assert "iso_iec_19795_1_biometric" in data
+    assert "operational_usability_metrics" in data
+    op = data["operational_usability_metrics"]
+    assert "latency_measurements" in op
+    assert "failure_to_capture_ftc" in op
+    assert op["latency_measurements"]["observed_end_to_end_latency_s"] <= 15.0
+    assert op["latency_measurements"]["target_met"] is True
+    assert op["failure_to_capture_ftc"]["observed_ftc_pct"] <= 10.0
+    assert op["failure_to_capture_ftc"]["target_met"] is True
+    assert op["compliance_verdict"] == "APROBADO_100%_CUMPLE_CRITERIOS_OPERACIONALES"
+
     assert "legal_compliance" in data
     assert data["legal_compliance"]["peru_law_29733"].startswith("COMPLIANT")
 
