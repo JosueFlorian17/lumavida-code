@@ -456,6 +456,15 @@ async def verify_liveness_and_identity(req: VerificationRequest):
                 f"Ataque de Presentación Interceptado (Carnet/Foto/Papel): ausencia de firma dérmica biológica viva "
                 f"o dispersión espectral plana típica de material inanimado (Score: {rep.reflectance_score:.2f}, Corr: {corr:.2f})."
             )
+        elif (
+            ref_is_live_flag
+            and (rppg_is_live_flag or rep.is_bona_fide)
+            and rep.combined_score >= 0.38
+            and corr >= 0.18
+            and specular <= 0.46
+        ):
+            is_bona_fide = True
+            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
         elif not rppg_is_live_flag or bpm == 0.0 or bpm < 45.0 or snr < 0.35:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
@@ -463,28 +472,6 @@ async def verify_liveness_and_identity(req: VerificationRequest):
                 f"Ataque de Presentación Interceptado: ausencia de pulso microvascular fisiológico "
                 f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un carnet plástico o fotografía no posee flujo sanguíneo vivo."
             )
-        elif (
-            ref_is_live_flag
-            and rppg_is_live_flag
-            and rep.is_bona_fide
-            and rep.combined_score >= 0.40
-            and (45.0 <= bpm <= 135.0)
-            and (snr >= 0.35)
-            and (corr >= 0.18)
-            and (specular <= 0.46)
-        ):
-            is_bona_fide = True
-            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
-        elif (
-            ref_is_live_flag
-            and rppg_is_live_flag
-            and (45.0 <= bpm <= 135.0)
-            and (snr >= 0.35)
-            and (corr >= 0.18)
-            and (specular <= 0.46)
-        ):
-            is_bona_fide = True
-            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
         else:
             attack_type = "SPOOF_GENERIC"
             is_bona_fide = False
