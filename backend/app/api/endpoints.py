@@ -445,20 +445,38 @@ async def verify_liveness_and_identity(req: VerificationRequest):
         rppg_is_live_flag = rep_details.get("rppg", {}).get("is_live", (45.0 <= bpm <= 135.0 and snr >= 0.35))
         ref_is_live_flag = rep_details.get("reflectance", {}).get("is_live", (corr >= 0.18 and specular <= 0.46))
 
-        if specular >= 0.38:
+        if specular >= 0.30:
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
-            decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal templado ({specular*100:.1f}% >= 38%)."
-        elif rep.is_bona_fide or (corr >= 0.14 and rep.combined_score >= 0.28) or (rppg_is_live_flag and bpm >= 40.0):
-            is_bona_fide = True
-            decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
-        elif not ref_is_live_flag and (bpm == 0.0 or snr < 0.20) and corr < 0.12:
+            decision_msg = f"Ataque de pantalla detectado: reflejo especular en cristal templado ({specular*100:.1f}% >= 30%)."
+        elif bpm > 125.0:
+            attack_type = "SPOOF_SCREEN_REPLAY"
+            is_bona_fide = False
+            decision_msg = f"Ataque de pantalla/foto detectado: frecuencia artificial de destello ({bpm:.1f} BPM > 125 BPM). No es pulso fisiológico."
+        elif not ref_is_live_flag or rep.reflectance_score < 0.20 or corr < 0.18:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
-            decision_msg = "Ataque de Fotografía Impresa Interceptado: ausencia total de reflectancia y pulso biológico."
-        else:
+            decision_msg = f"Ataque de foto/carnet interceptado: reflectancia espectral insuficiente (Score: {rep.reflectance_score:.2f}, Corr: {corr:.2f})."
+        elif (bpm == 0.0 or bpm < 48.0) or snr < 0.30:
+            attack_type = "SPOOF_PRINTED_PHOTO"
+            is_bona_fide = False
+            decision_msg = f"Ataque de foto/objeto inanimado detectado: ausencia de pulso microvascular fisiológico (BPM: {bpm:.1f}, SNR: {snr:.2f})."
+        elif (
+            ref_is_live_flag
+            and rppg_is_live_flag
+            and rep.is_bona_fide
+            and (48.0 <= bpm <= 125.0)
+            and snr >= 0.30
+            and corr >= 0.18
+            and rep.combined_score >= 0.45
+            and specular < 0.30
+        ):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
+        else:
+            attack_type = "SPOOF_GENERIC"
+            is_bona_fide = False
+            decision_msg = "Fallo en prueba de vida: inconsistencia física entre estímulo lumínico y pulso cardíaco."
 
         liveness_decision = {
             "is_bona_fide": is_bona_fide,
