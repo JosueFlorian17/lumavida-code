@@ -499,7 +499,13 @@ async def verify_liveness_and_identity(req: VerificationRequest):
             # Cualquier puntuación inferior al 100% se rechaza
             is_bona_fide = False
             attack_type = "SPOOF_GENERIC"
-            decision_msg = f"Verificación rechazada: puntuación combinada ({rep.combined_score*100:.1f}%) inferior al 100% requerido."
+            decision_msg = "Verificación rechazada: puntuación combinada insuficiente para autenticación bona fide."
+
+        # Modo Demo: Si no es 100% auténtico, mapear score al rango de ataque evidente (14% - 30%)
+        if not is_bona_fide or rep.combined_score < 1.0:
+            rep.combined_score = round(min(0.30, max(0.14, 0.14 + (rep.combined_score * 0.15))), 2)
+            if attack_type == "SPOOF_GENERIC":
+                decision_msg = f"Verificación rechazada: puntuación combinada ({rep.combined_score*100:.1f}%) inferior al 100% requerido."
 
         liveness_decision = {
             "is_bona_fide": is_bona_fide,
