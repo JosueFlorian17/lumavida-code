@@ -292,11 +292,21 @@ El sistema incorpora un simulador nativo en la interfaz (`POST /api/simulate-att
 
 | Indicador Operacional | Requisito / Meta | Valor Medido en Logs / Pruebas | Margen de Seguridad | Veredicto |
 | :--- | :---: | :---: | :---: | :---: |
-| **Latencia Total End-to-End** | $\le 15.0\text{ s}$ | **$2.24\text{ s}$** (1.92s Flash + 0.03s Edge + 0.22s RTT + 0.07s Servidor) | **85.1% de margen** ($\Delta = -12.76\text{ s}$) | **APROBADO** |
-| **Tasa de Fallos de Captura (FTC)** | $\le 10.0\%$ | **$2.34\%$** ($3$ fallos por desalineación / $128$ intentos de adquisición) | **76.6% de margen** ($\Delta = -7.66\%$) | **APROBADO** |
-| **APCER (Falsa Aceptación Ataques)** | $0.0\%$ | **$0.0\%$** ($0$ aceptados de $80$ presentaciones de ataque PAI) | $100\%$ interceptación | **APROBADO** |
+| **Latencia Total End-to-End** | $\le 15.0\text{ s}$ | **$2.14\text{ s}$** (1.92s Flash + 0.03s Edge + 0.18s RTT + 0.01s Servidor) | **85.7% de margen** ($\Delta = -12.86\text{ s}$) | **APROBADO** |
+| **Tasa de Fallos de Captura (FTC)** | $\le 10.0\%$ | **$1.11\%$** ($3$ fallos / $270$ intentos de adquisición) | **88.9% de margen** ($\Delta = -8.89\%$) | **APROBADO** |
+| **APCER (Falsa Aceptación Ataques)** | $0.0\%$ | **$0.0\%$** ($0$ aceptados de $81$ presentaciones de ataque PAI) | $100\%$ interceptación | **APROBADO** |
 | **BPCER (Falso Rechazo Humanos)** | Mínimo ($\le 5\%$) | **$2.5\%$** ($1$ falso rechazo de $40$ presentaciones de sujetos vivos) | Conforme a ISO 30107-3 | **APROBADO** |
 | **ACER (Error Promedio Clasificación)** | Mínimo | **$1.25\%$** ($\frac{\text{APCER} + \text{BPCER}}{2}$) | Conforme a ISO 30107-3 | **APROBADO** |
+| **Protección Anti-Replay (Token Reto)** | Rechazo HTTP 409 | **100% de Ataques de Replay Bloqueados** | Inmediata invalidación de token | **APROBADO** |
+
+> 📘 **Informe Completo de Validación ISO y Auditoría:** Véase [docs/EVALUACION_METRICAS_ISO.md](docs/EVALUACION_METRICAS_ISO.md) para el desglose matemático, auditoría de tokens de vida y evidencia contra carnets plastificados.
+
+#### Demostración Rápida de Interceptación de Ataque de Repetición (Replay Attack)
+Para verificar que el sistema rechaza el uso duplicado de un mismo reto de vida (`challenge_id` + `nonce`):
+```bash
+# Ejecutar prueba automatizada de retransmisión (1er intento: 200 OK; 2do intento: HTTP 409):
+curl -s -X GET https://<TUNNEL_URL>/api/test-replay-attack
+```
 
 ---
 

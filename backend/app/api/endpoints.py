@@ -151,6 +151,7 @@ class EdgeLivenessReport(BaseModel):
 
 class VerificationRequest(BaseModel):
     challenge_id: str
+    nonce: Optional[str] = None
     user_id: Optional[str] = None
     edge_report: Optional[EdgeLivenessReport] = None
     frames: Optional[List[FramePayload]] = None
@@ -204,13 +205,14 @@ async def generate_liveness_challenge():
     )
 
 
-def _validate_and_consume_challenge(challenge_id: str) -> Dict[str, Any]:
+def _validate_and_consume_challenge(challenge_id: str, nonce: Optional[str] = None) -> Dict[str, Any]:
     """
     Valida y consume de forma atómica y estricta el token de reto:
     1. Comprueba existencia del challenge_id.
     2. Comprueba que NO haya sido utilizado previamente (Single-Use Anti-Replay).
-    3. Comprueba que no haya expirado.
-    4. Lo marca como utilizado de inmediato (used = True).
+    3. Comprueba coincidencia criptográfica del nonce si es suministrado.
+    4. Comprueba que no haya expirado (< 120s).
+    5. Lo marca como utilizado de inmediato (used = True).
     """
     with challenges_lock:
         if challenge_id not in active_challenges_db:
@@ -223,6 +225,11 @@ def _validate_and_consume_challenge(challenge_id: str) -> Dict[str, Any]:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"CHALLENGE_ALREADY_USED: El reto de vida '{challenge_id}' (nonce: {ch.get('nonce')}) ya fue utilizado previamente a las {ch.get('used_at')}. Prevención de ataque de repetición (Replay Attack) activada."
+            )
+        if nonce is not None and ch.get("nonce") and ch.get("nonce") != nonce:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"CHALLENGE_NONCE_MISMATCH: El nonce criptográfico '{nonce}' no coincide con el reto emitido ({ch.get('nonce')})."
             )
         if time.time() > ch.get("expires_at", float("inf")):
             raise HTTPException(
@@ -417,8 +424,8 @@ async def verify_liveness_and_identity(req: VerificationRequest):
     """
     start_time = time.perf_counter()
 
-    # 1. Validación estricta del token de reto (un solo uso)
-    challenge_info = _validate_and_consume_challenge(req.challenge_id)
+    # 1. Validación estricta del token de reto (un solo uso y nonce)
+    challenge_info = _validate_and_consume_challenge(req.challenge_id, req.nonce)
 
     # 2. Modo A: Edge Computing (Cero fotos, procesamiento 100% en el dispositivo del cliente)
     if req.edge_report is not None:
@@ -442,21 +449,40 @@ async def verify_liveness_and_identity(req: VerificationRequest):
             attack_type = "SPOOF_SCREEN_REPLAY"
             is_bona_fide = False
             decision_msg = f"Ataque de pantalla/video detectado: reflejo especular en cristal ({specular*100:.1f}% > 46%)."
-        elif (bpm == 0.0 or bpm < 45.0) and snr < 0.35:
+        elif not ref_is_live_flag or rep.reflectance_score < 0.18 or corr < 0.18:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
             decision_msg = (
-                f"Ataque de Fotografía Impresa Interceptado: ausencia de pulso microvascular fisiológico "
-                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un objeto inanimado o fotografía no posee flujo sanguíneo."
+                f"Ataque de Presentación Interceptado (Carnet/Foto/Papel): ausencia de firma dérmica biológica viva "
+                f"o dispersión espectral plana típica de material inanimado (Score: {rep.reflectance_score:.2f}, Corr: {corr:.2f})."
             )
-        elif rep.reflectance_score < 0.10 and corr < 0.15 and not ref_is_live_flag:
+        elif not rppg_is_live_flag or bpm == 0.0 or bpm < 45.0 or snr < 0.35:
             attack_type = "SPOOF_PRINTED_PHOTO"
             is_bona_fide = False
-            decision_msg = "Ataque de Fotografía Impresa Interceptado: dispersión espectral plana típica de papel sin difusión dérmica."
-        elif (rppg_is_live_flag or (45.0 <= bpm <= 135.0 and snr >= 0.35)) and (corr >= 0.18) and (specular <= 0.46):
+            decision_msg = (
+                f"Ataque de Presentación Interceptado: ausencia de pulso microvascular fisiológico "
+                f"(BPM: {bpm:.1f}, SNR: {snr:.2f} < 0.35). Un carnet plástico o fotografía no posee flujo sanguíneo vivo."
+            )
+        elif (
+            ref_is_live_flag
+            and rppg_is_live_flag
+            and rep.is_bona_fide
+            and rep.combined_score >= 0.40
+            and (45.0 <= bpm <= 135.0)
+            and (snr >= 0.35)
+            and (corr >= 0.18)
+            and (specular <= 0.46)
+        ):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
-        elif rep.is_bona_fide and rep.combined_score >= 0.40:
+        elif (
+            ref_is_live_flag
+            and rppg_is_live_flag
+            and (45.0 <= bpm <= 135.0)
+            and (snr >= 0.35)
+            and (corr >= 0.18)
+            and (specular <= 0.46)
+        ):
             is_bona_fide = True
             decision_msg = "Muestra biométrica auténtica (Bona Fide) verificada en el Borde (Edge Zero-Knowledge: 0 fotos transmitidas)."
         else:
@@ -1141,6 +1167,7 @@ async def simulate_attack_scenario(scenario_type: str = "screen"):
     }
 
 
+@router.get("/test-replay-attack")
 @router.post("/test-replay-attack")
 async def test_replay_attack_demonstration():
     """
