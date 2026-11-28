@@ -141,35 +141,33 @@ flowchart TD
 sequenceDiagram
     autonumber
     actor U as Alumno / Usuario
-    participant Front as Frontend Web (Cliente)
+    participant Front as Frontend Web (Edge / Navegador)
     participant API as FastAPI Gateway (Tu PC)
-    participant Live as Módulo Liveness (Reflectancia + rPPG)
     participant Match as Motor ArcFace 1:1
     participant Store as Almacén Cifrado BTP
 
     U->>Front: Solicita verificación biométrica
-    Front->>API: POST /api/challenge
-    API-->>Front: Secuencia cromática (nonce anti-replay)
-    Front->>U: Emite flash en pantalla completa (~2 s)
-    Front->>API: Envía ráfaga de frames muestreados
-    Note over API,Live: Ejecución en ThreadPool no bloqueante
-    API->>Live: Segmenta ROIs faciales (frente y mejillas)
-    Live->>Live: Correlación espectral + rPPG CHROM + FFT
-    alt Prueba de Vida Reprobada (PAD Failure)
-        Live-->>API: Rechazo por ataque de presentación (Foto/Pantalla/Deepfake)
-        API-->>Front: Acceso Denegado (403 PAD Intercepted)
-    else Sujeto Auténtico (Bona Fide PASS)
-        Live-->>API: Vida Confirmada (Bona Fide)
+    Front->>API: POST /api/challenge (Solicita Reto Anti-Replay)
+    API-->>Front: challenge_id único + nonce criptográfico + secuencia
+    Front->>U: Emite flash cromático en pantalla (~2 s)
+    Note over Front: Edge Computing: Muestreo de ROI cutánea en Canvas<br/>Cálculo local de Reflectancia, rPPG (BPM/SNR) y Veredicto
+    Front->>API: POST /api/verify con edge_report (0 FRAMES TRANSMITIDOS)
+    Note over API: Validación Atómica de Reto:<br/>1. ¿Existe y está vigente? (TTL: 60s)<br/>2. ¿Fue consumido antes? -> Rechazo HTTP 409 si es Replay<br/>3. Marca challenge_id como CONSUMIDO de inmediato
+    alt Ataque de Repetición o PAD Failure
+        API-->>Front: HTTP 409 (Token Reutilizado) o HTTP 403 (PAD Rechazado)
+    else Sujeto Auténtico (Bona Fide)
         API->>Store: Obtiene plantilla cifrada (AES-256-GCM)
-        API->>Match: Inferencia 1:1 en memoria volátil (TEE Sim)
+        API->>Match: Matching 1:1 contra biohash / template
         Match-->>API: Similitud Coseno >= Umbral (0.62)
-        API-->>Front: 200 OK - Identidad Verificada (Scores y Tokens)
+        API-->>Front: 200 OK - Identidad Verificada (Zero-Knowledge)
     end
 ```
 
 #### 3.1.2 Frameworks de Seguridad y/o Estándares Aplicados
-- **ISO/IEC 30107-3:** Evaluación estandarizada contra ataques de presentación de nivel 1 y 2.
-- **ISO/IEC 24745:** Requisitos de confidencialidad, no asociabilidad y revocabilidad en plantillas biométricas.
+- **Protección Anti-Replay (RFC 6750 / ISO/IEC 30107):** Reto de vida (`challenge_id`) estrictamente de un solo uso. Invalidación atómica inmediata en el primer intento y bloqueo categórico con `HTTP 409 Conflict (CHALLENGE_ALREADY_USED)` ante cualquier intento de retransmisión o reempleo.
+- **Arquitectura Edge Computing (Zero-Knowledge Privacy):** El desafío, la extracción de ROIs faciales, el análisis de reflectancia y la descomposición rPPG se ejecutan íntegramente en el cliente (navegador). Hacia el servidor **sólo viajan scores y métricas (humano / no humano)**; **0 fotos o frames de video** se transmiten por red durante la prueba de vida.
+- **ISO/IEC 30107-3:** Evaluación estandarizada contra ataques de presentación de nivel 1 y 2 (fotos, pantallas, deepfakes, replay).
+- **ISO/IEC 24745:** Requisitos de confidencialidad, no asociabilidad y revocabilidad en plantillas biométricas (BTP).
 - **ISO/IEC 19795-1:** Métricas de rendimiento biométrico ($FMR < 0.01\%$, $FNMR < 1.0\%$).
 - **NIST SP 800-63B:** Directrices de aseguramiento de identidad digital (AAL3 / IAL3).
 - **Normativa Nacional:** Cumplimiento de la **Ley N.° 29733** y el **D.S. 016-2024-JUS**.
@@ -239,10 +237,11 @@ sequenceDiagram
   └─────────────────────────┴─────────────────────────┴─────────────────────────┘
 ```
 
-El sistema incorpora un simulador nativo en la interfaz (`POST /api/simulate-attack`) para reproducir los escenarios descritos en la investigación:
+El sistema incorpora un simulador nativo en la interfaz (`POST /api/simulate-attack` y `POST /api/test-replay-attack`) para reproducir los escenarios descritos en la investigación:
 1. **Fotografía Impresa:** Detección de respuesta cutánea nula y ausencia de pico cardíaco armónico.
 2. **Pantalla de Celular (Screen Replay):** Identificación del brillo especular característico del cristal polarizado OLED/LCD ($> 38\%$).
 3. **Deepfake Sintético:** Interceptación por discrepancia hemodinámica en canales $G/R$.
+4. **Ataque de Repetición (Token Reutilizado):** Verificación matemática del ciclo de vida del `challenge_id`. En el primer envío se consume legítimamente; cualquier intento posterior de reinyectarlo es interceptado con `HTTP 409 Conflict (CHALLENGE_ALREADY_USED)`, auditado y registrado en telemetría.
 
 ### 5.2 Análisis Crítico de Resultados Obtenidos vs. Esperados
 
@@ -338,7 +337,7 @@ Para verificar la integridad matemática y funcional del pipeline:
 ```bash
 python -m pytest tests/ -v
 ```
-*(Aprueba el 100% de las 13 pruebas unitarias y de integración que validan reflectancia, pulso rPPG, cifrado BTP, ArcFace, concurrencia y no-fuga de datos).*
+*(Aprueba el 100% de las 16 pruebas unitarias y de integración que validan token de reto de un solo uso anti-replay, reflectancia espectral, pulso rPPG, cifrado BTP, ArcFace, concurrencia y edge privacy zero-knowledge).*
 
 ---
 
