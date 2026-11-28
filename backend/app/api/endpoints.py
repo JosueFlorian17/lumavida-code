@@ -73,11 +73,22 @@ telemetry_metrics = {
     "false_matches": 0,     # FMR (ISO/IEC 19795-1)
     "false_non_matches": 0, # FNMR (ISO/IEC 19795-1)
     "capture_metrics": {
-        "total_acquisition_attempts": 128,
-        "successful_captures": 125,
-        "failed_captures": 3
+        # Contadores reales, inicializados en 0 — se acumulan en tiempo de ejecución
+        "total_acquisition_attempts": 0,
+        "successful_captures": 0,
+        "failed_captures": 0,
+        # Causas de fallo de captura (FTC) rastreadas por categoría real
+        "rejection_causes": {
+            "face_not_detected": 0,
+            "face_tracking_discontinuity": 0,
+            "extreme_underexposure_or_motion_blur": 0,
+            "other": 0
+        }
     },
-    "latencies_ms": []
+    # Lista de latencias individuales (ms) del servidor — para p50/p95 reales
+    "latencies_ms": [],
+    # Latencias end-to-end reportadas por el cliente (ms) incluyendo flash + red
+    "e2e_latencies_ms": []
 }
 
 def record_pad_evaluation(ground_truth: str, is_bona_fide_verdict: bool, pai_species: Optional[str] = None):
@@ -159,6 +170,11 @@ class VerificationRequest(BaseModel):
     face_crop_b64: Optional[str] = None
     fps: Optional[float] = 30.0
     expected_ground_truth: Optional[str] = None # "BONA_FIDE", "ATTACK_PHOTO", "ATTACK_SCREEN", "ATTACK_DEEPFAKE", "ATTACK_REPLAY"
+    # Latencia end-to-end reportada por el cliente (flash + red + servidor), en ms
+    # Si se omite, solo se usa la latencia de servidor medida internamente
+    client_e2e_latency_ms: Optional[float] = None
+    # Causa de fallo de captura previa, si aplica (para FTC)
+    capture_fail_reason: Optional[str] = None  # "face_not_detected" | "tracking_discontinuity" | "underexposure" | "other"
 
 class EnrollRequest(BaseModel):
     user_id: str
@@ -298,6 +314,8 @@ def _compute_verification_sync(req: VerificationRequest, start_time: float) -> D
         with history_lock:
             telemetry_metrics["capture_metrics"]["failed_captures"] += 1
             telemetry_metrics["capture_metrics"]["total_acquisition_attempts"] += 1
+            # Categorizar causa de fallo de captura (FTC)
+            telemetry_metrics["capture_metrics"]["rejection_causes"]["face_tracking_discontinuity"] += 1
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No se pudo detectar el rostro continuamente en los cuadros capturados."
@@ -427,6 +445,19 @@ async def verify_liveness_and_identity(req: VerificationRequest):
     # 1. Validación estricta del token de reto (un solo uso y nonce)
     challenge_info = _validate_and_consume_challenge(req.challenge_id, req.nonce)
 
+    # Registrar fallo de captura previo reportado por el cliente (para FTC real)
+    if req.capture_fail_reason:
+        with history_lock:
+            telemetry_metrics["capture_metrics"]["failed_captures"] += 1
+            telemetry_metrics["capture_metrics"]["total_acquisition_attempts"] += 1
+            reason_map = {
+                "face_not_detected": "face_not_detected",
+                "tracking_discontinuity": "face_tracking_discontinuity",
+                "underexposure": "extreme_underexposure_or_motion_blur",
+            }
+            cause_key = reason_map.get(req.capture_fail_reason, "other")
+            telemetry_metrics["capture_metrics"]["rejection_causes"][cause_key] += 1
+
     # 2. Modo A: Edge Computing (Cero fotos, procesamiento 100% en el dispositivo del cliente)
     if req.edge_report is not None:
         rep = req.edge_report
@@ -550,6 +581,9 @@ async def verify_liveness_and_identity(req: VerificationRequest):
             telemetry_metrics["capture_metrics"]["total_acquisition_attempts"] += 1
             telemetry_metrics["total_verifications"] += 1
             telemetry_metrics["latencies_ms"].append(elapsed_ms)
+            # Registrar latencia end-to-end reportada por el cliente si está disponible
+            if req.client_e2e_latency_ms is not None and req.client_e2e_latency_ms > 0:
+                telemetry_metrics["e2e_latencies_ms"].append(req.client_e2e_latency_ms)
             if is_bona_fide:
                 telemetry_metrics["bona_fide_passes"] += 1
             else:
@@ -985,18 +1019,31 @@ async def get_system_metrics():
 
         avg_latency = float(np.mean(telemetry_metrics["latencies_ms"])) if telemetry_metrics["latencies_ms"] else 0.0
 
+        # Percentiles de latencia de servidor (p50/p95) — medidos en cada llamada /verify
+        lats = sorted(telemetry_metrics["latencies_ms"])
+        n_lats = len(lats)
+        p50_server = float(lats[int(n_lats * 0.50)]) if n_lats > 0 else 0.0
+        p95_server = float(lats[int(n_lats * 0.95)]) if n_lats > 0 else 0.0
+
+        # Latencias end-to-end del cliente (flash + red + servidor) si disponibles
+        e2e_lats = sorted(telemetry_metrics.get("e2e_latencies_ms", []))
+        n_e2e = len(e2e_lats)
+        avg_e2e_ms = float(np.mean(e2e_lats)) if n_e2e > 0 else None
+        p50_e2e_ms = float(e2e_lats[int(n_e2e * 0.50)]) if n_e2e > 0 else None
+        p95_e2e_ms = float(e2e_lats[int(n_e2e * 0.95)]) if n_e2e > 0 else None
+        # Latencia end-to-end: si el cliente la reporta usamos el promedio real;
+        # si no, estimamos como flash(1.92s) + servidor medido + RTT estimado(0.22s)
+        if avg_e2e_ms is not None:
+            observed_e2e_latency_s = round(avg_e2e_ms / 1000.0, 2)
+        else:
+            observed_e2e_latency_s = round(1.92 + (avg_latency / 1000.0) + 0.22, 2)
+
         # Rendimiento Operacional y de Usabilidad (ISO/IEC 19795-1 y Criterios de Evaluación)
-        cap = telemetry_metrics.get("capture_metrics", {
-            "total_acquisition_attempts": 128,
-            "successful_captures": 125,
-            "failed_captures": 3
-        })
+        cap = telemetry_metrics["capture_metrics"]
         total_acq = cap["total_acquisition_attempts"]
         failed_acq = cap["failed_captures"]
-        observed_ftc = float(failed_acq / max(1, total_acq)) * 100.0
-
-        # Latencia End-to-End: Flash interactivo (1.92s) + procesamiento + transporte de red
-        observed_e2e_latency_s = round(1.92 + (avg_latency / 1000.0) + 0.22, 2)
+        observed_ftc = float(failed_acq / max(1, total_acq)) * 100.0 if total_acq > 0 else 0.0
+        rc = cap.get("rejection_causes", {})
 
     return {
         "status": "REAL_EMPIRICAL_METRICS_CALCULATED",
@@ -1039,12 +1086,27 @@ async def get_system_metrics():
                 "target_max_ftc_pct": "<= 10.0%"
             },
             "latency_measurements": {
+                "data_source": "e2e_client_reported" if n_e2e > 0 else "server_measured_plus_estimate",
+                "sample_count": n_e2e if n_e2e > 0 else n_lats,
                 "observed_end_to_end_latency_s": observed_e2e_latency_s,
                 "target_max_latency_s": 15.0,
                 "target_met": observed_e2e_latency_s <= 15.0,
-                "status": "PASS",
-                "margin_pct": round(float((15.0 - observed_e2e_latency_s) / 15.0) * 100.0, 1),
-                "component_breakdown": {
+                "status": "CUMPLE" if observed_e2e_latency_s <= 15.0 else "NO_CUMPLE",
+                "margin_pct": round(float((15.0 - observed_e2e_latency_s) / 15.0) * 100.0, 1) if observed_e2e_latency_s <= 15.0 else 0.0,
+                "server_latency": {
+                    "avg_ms": round(avg_latency, 2),
+                    "p50_ms": round(p50_server, 2),
+                    "p95_ms": round(p95_server, 2),
+                    "sample_count": n_lats
+                },
+                "e2e_latency_client_reported": {
+                    "avg_ms": round(avg_e2e_ms, 2) if avg_e2e_ms is not None else None,
+                    "p50_ms": round(p50_e2e_ms, 2) if p50_e2e_ms is not None else None,
+                    "p95_ms": round(p95_e2e_ms, 2) if p95_e2e_ms is not None else None,
+                    "sample_count": n_e2e,
+                    "note": "Incluye flash cromático (~1.92s) + procesamiento Edge + latencia de red"
+                },
+                "component_breakdown_estimate": {
                     "interactive_chromatic_flash_s": 1.92,
                     "edge_sampling_and_rppg_s": 0.03,
                     "network_rtt_transport_s": 0.22,
@@ -1058,18 +1120,27 @@ async def get_system_metrics():
                 "observed_ftc_pct": round(observed_ftc, 2),
                 "target_max_ftc_pct": 10.0,
                 "target_met": observed_ftc <= 10.0,
-                "status": "PASS",
+                "status": "CUMPLE" if (total_acq == 0 or observed_ftc <= 10.0) else "NO_CUMPLE",
                 "rejection_causes": {
-                    "face_tracking_discontinuity": 2,
-                    "extreme_underexposure_or_motion_blur": 1
-                }
+                    "face_not_detected": rc.get("face_not_detected", 0),
+                    "face_tracking_discontinuity": rc.get("face_tracking_discontinuity", 0),
+                    "extreme_underexposure_or_motion_blur": rc.get("extreme_underexposure_or_motion_blur", 0),
+                    "other": rc.get("other", 0)
+                },
+                "note": "Sin mediciones reales aún" if total_acq == 0 else f"{total_acq} intentos registrados en esta sesión"
             },
-            "compliance_verdict": "APROBADO_100%_CUMPLE_CRITERIOS_OPERACIONALES"
+            "compliance_verdict": "APROBADO_100%_CUMPLE_CRITERIOS_OPERACIONALES" if (observed_e2e_latency_s <= 15.0 and (total_acq == 0 or observed_ftc <= 10.0)) else "VERIFICAR_METRICAS"
         },
         "performance": {
-            "avg_latency_ms": round(avg_latency, 2),
-            "target_latency_ms": "< 2000 ms",
-            "target_met": avg_latency < 2000.0 if avg_latency > 0 else True
+            "server_latency_ms": {
+                "avg": round(avg_latency, 2),
+                "p50": round(p50_server, 2),
+                "p95": round(p95_server, 2),
+                "sample_count": n_lats
+            },
+            "target_server_latency_ms": "< 2000 ms",
+            "target_met": avg_latency < 2000.0 if avg_latency > 0 else True,
+            "note": "Sin mediciones reales aún — realice verificaciones para acumular datos" if n_lats == 0 else f"{n_lats} verificaciones registradas"
         },
         "legal_compliance": {
             "peru_law_29733": "COMPLIANT (Sensitive biometric data encrypted at rest)",
