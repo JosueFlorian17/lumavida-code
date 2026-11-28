@@ -1008,6 +1008,7 @@
                 ? `Pulso hemodinámico rPPG válido (${estimatedBpm} BPM, SNR: ${snr}).`
                 : `Señal rPPG insuficiente o fuera de rango fisiológico (BPM: ${estimatedBpm}, SNR: ${snr}).`;
 
+            const rppgScore = rppgLive ? Math.min(1.0, 0.45 + (snr * 0.25)) : (estimatedBpm > 0 ? 0.35 : 0.20);
             let combinedScore = parseFloat((0.55 * reflectanceScore + 0.45 * rppgScore).toFixed(2));
 
             // Modo Demo: Si no alcanza 100% o hay anomalías de reflectancia/rppg, proyectar a rango 14% - 30%
