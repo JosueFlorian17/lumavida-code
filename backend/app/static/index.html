@@ -763,6 +763,10 @@
             }
 
             const n = samples.length;
+            const meanR = samples.reduce((a, s) => a + s.obs_r, 0) / n;
+            const meanG = samples.reduce((a, s) => a + s.obs_g, 0) / n;
+            const meanB = samples.reduce((a, s) => a + s.obs_b, 0) / n;
+
             // 1. Reflectancia espectral y dispersión subdérmica
             const projSignal = samples.map(s => 0.299 * s.proj_r + 0.587 * s.proj_g + 0.114 * s.proj_b);
             const obsSignal = samples.map(s => 0.299 * s.obs_r + 0.587 * s.obs_g + 0.114 * s.obs_b);
@@ -825,10 +829,6 @@
 
             // 2. rPPG: Algoritmo CHROM (Chrominance Method - de Haan & Jeanne)
             // Proyección en subespacio ortogonal para eliminar el flash ambiental y aislar pulso sanguíneo
-            const meanR = samples.reduce((a, s) => a + s.obs_r, 0) / n;
-            const meanG = samples.reduce((a, s) => a + s.obs_g, 0) / n;
-            const meanB = samples.reduce((a, s) => a + s.obs_b, 0) / n;
-
             const Rn = samples.map(s => s.obs_r / (meanR + 1e-4));
             const Gn = samples.map(s => s.obs_g / (meanG + 1e-4));
             const Bn = samples.map(s => s.obs_b / (meanB + 1e-4));
